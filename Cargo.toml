@@ -26,6 +26,10 @@ path = "src/bin/spades_qc.rs"
 name = "spades-eval"
 path = "src/bin/spades_eval.rs"
 
+[[bin]]
+name = "spades-binspreader"
+path = "src/bin/spades_binspreader.rs"
+
 [dependencies]
 rayon = "1.10"
 flate2 = "1.0"

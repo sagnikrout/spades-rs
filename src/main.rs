@@ -3,9 +3,9 @@ use spades_rs::assemble::{
     run_assembly, write_contigs_fasta, AssemblerConfig, AssemblyMode, PolishMode,
 };
 use spades_rs::cli::{
-    run_eval_cmd, run_eval_on_target, run_polish_cmd, run_qc_cmd, validate_k,
-    validate_non_negative_f64, validate_positive_f64, validate_positive_usize, EvalArgs,
-    PolishArgs, QcArgs,
+    run_binspread_cmd, run_eval_cmd, run_eval_on_target, run_polish_cmd, run_qc_cmd, validate_k,
+    validate_non_negative_f64, validate_positive_f64, validate_positive_usize, BinSpreadArgs,
+    EvalArgs, PolishArgs, QcArgs,
 };
 use spades_rs::multik::{run_multik_assembly, MultiKConfig};
 use spades_rs::scaffold::write_scaffolds_fasta;
@@ -119,6 +119,9 @@ enum Commands {
 
     #[command(name = "polish")]
     Polish(PolishArgs),
+
+    #[command(name = "binspread", aliases = ["binspreader"])]
+    Binspread(BinSpreadArgs),
 
     Benchmark {
         #[arg(long)]
@@ -546,6 +549,8 @@ fn main() -> anyhow::Result<()> {
                 | "preprocess"
                 | "eval"
                 | "polish"
+                | "binspread"
+                | "binspreader"
                 | "help"
                 | "-h"
                 | "--help"
@@ -561,6 +566,7 @@ fn main() -> anyhow::Result<()> {
         Commands::Qc(qc_args) => run_qc_cmd(qc_args),
         Commands::Eval(eval_args) => run_eval_cmd(&eval_args),
         Commands::Polish(polish_args) => run_polish_cmd(&polish_args),
+        Commands::Binspread(binspread_args) => run_binspread_cmd(binspread_args),
         Commands::Benchmark { test_dir, k } => run_benchmark_cmd(test_dir, k),
     }
 }

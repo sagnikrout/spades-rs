@@ -2,6 +2,7 @@
 compile_error!("spades-rs requires a 64-bit architecture (x86_64, aarch64, riscv64). 32-bit systems are not supported due to the 4 GB address space barrier and 64-bit atomic requirements for de novo genome assembly.");
 
 pub mod assemble;
+pub mod binspreader;
 pub mod bloom;
 pub mod cli;
 pub mod dna;
@@ -25,6 +26,9 @@ pub mod splitter;
 
 pub use assemble::{
     run_assembly, AssemblerConfig, AssemblyMode, AssemblyResult, AssemblyStats, PolishMode,
+};
+pub use binspreader::{
+    run_binspreader, AssignStrategy, BinSpreadConfig, BinSpreadSummary, RefinerMode,
 };
 pub use bloom::TwoTierFilter;
 pub use dna::Kmer256;

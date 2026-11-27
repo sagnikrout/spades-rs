@@ -271,6 +271,18 @@ spades-rs polish contigs.fasta --reads clean_1.fq.gz,clean_2.fq.gz -o polished.f
 
 *(Note: `spades-rs assemble` also evaluates and prints this QUAST-grade report automatically at the conclusion of every assembly run).*
 
+### 10. Metagenomic bin refinement (`spades-binspreader`)
+
+Refine existing metagenomic bins (from MetaBAT2, VAMB, or CAMI TSVs) by propagating bin labels across GFA graph links and optional paired-end reads:
+
+```bash
+# Standalone tool with multi-library YAML, read splitting, and debug link dumps
+spades-binspreader assembly_graph.gfa initial_bins.tsv refined_bins_out/ --dataset dataset.yaml -r -m --bin-dist
+
+# Or via unified spades-rs subcommand with sparse propagation and paired reads
+spades-rs binspread assembly_graph.gfa initial_bins.tsv refined_bins_out/ -1 r1.fq.gz -2 r2.fq.gz --sparse-propagation
+```
+
 ## Testing and validation
 
 The repository includes both native Rust tests and a real-world scenario validation harness:
@@ -281,7 +293,7 @@ The repository includes both native Rust tests and a real-world scenario validat
 cargo test --release
 ```
 
-Includes 91 tests covering DNA primitives, 256-bit SIMD k-mers, Two-Tier Bloom filters, graph simplification, 2-bit read packing, N-base handling, Stage 2 QC trimming, Stage 5 QUAST evaluation, dipSPAdes allele phasing, mate-pair scaffolding, and module workflows.
+Includes 108 tests covering DNA primitives, 256-bit SIMD k-mers, Two-Tier Bloom filters, graph simplification, 2-bit read packing, N-base handling, Stage 2 QC trimming, Stage 5 QUAST evaluation, dipSPAdes allele phasing, mate-pair scaffolding, BinSPreader graph-based bin refinement, and module workflows.
 
 ### Biological and real-world benchmark performance
 
@@ -367,6 +379,8 @@ The Rust source code is contained in `src/` (~8,500 lines across 24 source files
 | [`src/eval.rs`](src/eval.rs) | QUAST-equivalent assembly evaluation and reference alignment |
 | [`src/bin/spades_qc.rs`](src/bin/spades_qc.rs) | Standalone read quality control binary (`spades-qc`) |
 | [`src/bin/spades_eval.rs`](src/bin/spades_eval.rs) | Standalone assembly evaluation and validation binary (`spades-eval`) |
+| [`src/bin/spades_binspreader.rs`](src/bin/spades_binspreader.rs) | Standalone graph bin refinement binary (`spades-binspreader`) |
+| [`src/binspreader.rs`](src/binspreader.rs) | Graph label propagation and metagenomic bin refinement engine |
 
 ## Attribution and citations
 

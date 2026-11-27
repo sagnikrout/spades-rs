@@ -8,7 +8,7 @@ Update these files on every release:
 1. `Cargo.toml`: Bump `version` and verify dependency versions.
 2. `CITATION.cff`: Update `version` and `date-released`.
 3. `README.md`: Update version badges, CLI flags, benchmark tables, and supported modes.
-4. `CONTRIBUTING.md`: Update test counts (currently 91+ unit and integration tests) and toolchain requirements.
+4. `CONTRIBUTING.md`: Update test counts (currently 108 unit and integration tests) and toolchain requirements.
 5. `TECHNICAL_REPORT_AND_ROADMAP.md`: Update architecture status, completed milestones, and known limitations.
 6. `REPO_INDEX.md`: Update file list, line counts, and audit status if modules are added or removed.
 
@@ -36,6 +36,7 @@ Update these files on every release:
 | `src/lib.rs` | Crate root, 64-bit compile-time guard, public module exports |
 | `src/main.rs` | Main `spades-rs` CLI binary entry point and pipeline orchestration |
 | `src/assemble.rs` | High-level assembly driver (`AssemblyStats`, `AssemblyMode`, contig/scaffold output) |
+| `src/binspreader.rs` | Graph-based metagenomic bin refinement via assembly graph label propagation (`BinSPreader`) |
 | `src/bloom.rs` | Two-tier Bloom filter for k-mer counting and solid k-mer filtering |
 | `src/cli.rs` | CLI argument parsing (`clap`) and k-mer/parameter validation (`validate_k`) |
 | `src/dna.rs` | 2-bit DNA encoding, `Kmer256`, canonical k-mers, reverse complement |
@@ -61,13 +62,15 @@ Update these files on every release:
 
 | File | Role |
 | :--- | :--- |
-| `src/bin/spades_eval.rs` | Standalone `spades_eval` binary for assembly evaluation |
-| `src/bin/spades_qc.rs` | Standalone `spades_qc` binary for read quality control |
+| `src/bin/spades_binspreader.rs` | Standalone `spades-binspreader` binary for graph-based metagenomic bin refinement |
+| `src/bin/spades_eval.rs` | Standalone `spades-eval` binary for assembly evaluation |
+| `src/bin/spades_qc.rs` | Standalone `spades-qc` binary for read quality control |
 
 ## Integration Tests (`tests/`)
 
 | File | Coverage |
 | :--- | :--- |
+| `tests/test_binspreader.rs` | GFA/paths parsing, sparse propagation, CAMI output, paired-end links, multi-bin repeats |
 | `tests/test_cli.rs` | CLI argument validation, JSON output, error paths, custom output stems |
 | `tests/test_dna_kmer.rs` | Base encoding, `Kmer256` extend/prepend, reverse complement, canonicalization |
 | `tests/test_gfa_and_fastq.rs` | FASTQ/FASTA parsing, Phred auto-detection, barcode extraction, GFA export |

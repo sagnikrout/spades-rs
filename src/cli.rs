@@ -1,7 +1,8 @@
+use crate::binspreader::{run_binspreader, AssignStrategy, BinSpreadConfig, RefinerMode};
 use crate::eval::{evaluate_assembly, polish_assembly_file};
 use crate::fastq::PhredEncoding;
 use crate::qc::{process_paired_reads, process_single_reads, QcConfig};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use std::path::{Path, PathBuf};
 
 pub fn validate_k(s: &str) -> Result<usize, String> {
@@ -63,6 +64,16 @@ pub fn validate_positive_f64(s: &str) -> Result<f64, String> {
         .map_err(|_| format!("'{s}' is not a valid number"))?;
     if !v.is_finite() || v <= 0.0 {
         return Err(format!("value must be a positive finite number (got {s})"));
+    }
+    Ok(v)
+}
+
+pub fn validate_unit_interval_f64(s: &str) -> Result<f64, String> {
+    let v: f64 = s
+        .parse()
+        .map_err(|_| format!("'{s}' is not a valid number"))?;
+    if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+        return Err(format!("value must be in [0.0, 1.0] (got {s})"));
     }
     Ok(v)
 }
@@ -260,6 +271,187 @@ pub fn run_eval_on_target(
         std::fs::write(json_path, metrics.to_json())?;
         println!("  Evaluation JSON report saved to: {}", json_path.display());
     }
+    Ok(())
+}
+
+#[derive(Copy, Clone, Debug, ValueEnum)]
+pub enum BinAssignCli {
+    Mle,
+    Max,
+}
+
+#[derive(Copy, Clone, Debug, ValueEnum)]
+pub enum BinRefinerCli {
+    Corr,
+    Prop,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct BinSpreadArgs {
+    #[arg(value_name = "GFA")]
+    pub gfa: PathBuf,
+
+    #[arg(value_name = "BINNING_TSV")]
+    pub binning: PathBuf,
+
+    #[arg(value_name = "OUT_DIR")]
+    pub output_dir: PathBuf,
+
+    #[arg(long = "paths", value_name = "FILE")]
+    pub paths: Option<PathBuf>,
+
+    #[arg(long = "dataset", value_name = "YAML", conflicts_with_all = ["pe1_1", "pe1_2"])]
+    pub dataset: Option<PathBuf>,
+
+    #[arg(
+        short = 'l',
+        long = "lib-index",
+        value_name = "IDX",
+        requires = "dataset"
+    )]
+    pub lib_index: Option<usize>,
+
+    #[arg(short = '1', long = "pe1-1", value_name = "FILE", requires = "pe1_2")]
+    pub pe1_1: Option<PathBuf>,
+
+    #[arg(short = '2', long = "pe1-2", value_name = "FILE", requires = "pe1_1")]
+    pub pe1_2: Option<PathBuf>,
+
+    #[arg(short = 't', long = "threads", value_parser = validate_positive_usize)]
+    pub threads: Option<usize>,
+
+    #[arg(short = 'e', long = "eps", default_value_t = 1e-5, value_parser = validate_positive_f64)]
+    pub eps: f64,
+
+    #[arg(short = 'n', long = "max-iter", default_value_t = 5000, value_parser = validate_positive_usize)]
+    pub max_iter: usize,
+
+    #[arg(short = 'm', long = "allow-multiple")]
+    pub allow_multiple: bool,
+
+    #[arg(short = 'S', long = "strategy", value_enum, default_value_t = BinAssignCli::Mle)]
+    pub strategy: BinAssignCli,
+
+    #[arg(short = 'R', long = "refiner", value_enum, default_value_t = BinRefinerCli::Corr)]
+    pub refiner: BinRefinerCli,
+
+    #[arg(long = "labeled-alpha", default_value_t = 0.6, value_parser = validate_unit_interval_f64)]
+    pub labeled_alpha: f64,
+
+    #[arg(long = "sparse-propagation")]
+    pub sparse_propagation: bool,
+
+    #[arg(long = "no-unbinned-bin")]
+    pub no_unbinned_bin: bool,
+
+    #[arg(long = "metaalpha", default_value_t = 0.6, value_parser = validate_unit_interval_f64)]
+    pub metaalpha: f64,
+
+    #[arg(long = "length-threshold", default_value_t = 5000, value_parser = validate_positive_usize)]
+    pub length_threshold: usize,
+
+    #[arg(long = "distance-bound", default_value_t = 10_000)]
+    pub distance_bound: usize,
+
+    #[arg(long = "cami")]
+    pub cami: bool,
+
+    #[arg(long = "zero-bin")]
+    pub zero_bin: bool,
+
+    #[arg(long = "tall-multi")]
+    pub tall_multi: bool,
+
+    #[arg(long = "bin-dist")]
+    pub bin_dist: bool,
+
+    #[arg(short = 'r', long = "reads")]
+    pub split_reads: bool,
+
+    #[arg(short = 'b', long = "bin-weight", default_value_t = 0.1, value_parser = validate_unit_interval_f64)]
+    pub bin_weight: f64,
+
+    #[arg(long = "debug")]
+    pub debug: bool,
+}
+
+pub fn run_binspread_cmd(args: BinSpreadArgs) -> anyhow::Result<()> {
+    if let Some(t) = args.threads {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(t)
+            .build_global()?;
+    }
+
+    let paired_reads = match (args.pe1_1, args.pe1_2) {
+        (Some(r1), Some(r2)) => Some((r1, r2)),
+        _ => None,
+    };
+
+    let cfg = BinSpreadConfig {
+        strategy: match args.strategy {
+            BinAssignCli::Mle => AssignStrategy::MaxLikelihood,
+            BinAssignCli::Max => AssignStrategy::MajorityLength,
+        },
+        refiner: match args.refiner {
+            BinRefinerCli::Corr => RefinerMode::Correction,
+            BinRefinerCli::Prop => RefinerMode::Propagation,
+        },
+        allow_multiple: args.allow_multiple,
+        eps: args.eps,
+        max_iter: args.max_iter,
+        labeled_alpha: args.labeled_alpha,
+        sparse_propagation: args.sparse_propagation,
+        no_unbinned_bin: args.no_unbinned_bin,
+        metaalpha: args.metaalpha,
+        length_threshold: args.length_threshold,
+        distance_bound: args.distance_bound,
+        cami: args.cami,
+        zero_bin: args.zero_bin,
+        tall_multi: args.tall_multi,
+        bin_dist: args.bin_dist,
+        paths_file: args.paths,
+        paired_reads,
+        dataset: args.dataset,
+        lib_index: args.lib_index,
+        split_reads: args.split_reads,
+        bin_weight_threshold: args.bin_weight,
+        debug: args.debug,
+        ..Default::default()
+    };
+
+    let summary = run_binspreader(&args.gfa, &args.binning, &args.output_dir, &cfg)?;
+    println!("===========================================================");
+    println!("        BINSPREADER: GRAPH BIN REFINEMENT SUMMARY          ");
+    println!("===========================================================");
+    println!("  GFA Segments:           {}", summary.total_segments);
+    println!("  Scaffolds / Contigs:    {}", summary.total_scaffolds);
+    println!("  Active Bins:            {}", summary.total_bins);
+    println!(
+        "  Initially Binned:       {}",
+        summary.initial_binned_scaffolds
+    );
+    println!(
+        "  Refined Binned:         {}",
+        summary.final_binned_scaffolds
+    );
+    if summary.pe_links_added > 0 {
+        println!("  PE / Hi-C Links Added:  {}", summary.pe_links_added);
+    }
+    if cfg.split_reads {
+        println!("  Split Read Pairs (Bin): {}", summary.split_reads_binned);
+        println!("  Split Read Pairs (Unb): {}", summary.split_reads_unbinned);
+    }
+    println!(
+        "  Propagation Steps:      {} ({})",
+        summary.iterations,
+        if summary.converged {
+            "converged"
+        } else {
+            "max_iter reached"
+        }
+    );
+    println!("  Output Directory:       {}", summary.output_dir.display());
+    println!("===========================================================");
     Ok(())
 }
 

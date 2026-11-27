@@ -204,3 +204,124 @@ fn test_assemble_custom_output_stem_scaffolds_and_bounds() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_binspreader_cli_and_standalone_binary() {
+    let dir = temp_test_dir("binspread_cli");
+    let gfa = dir.join("graph.gfa");
+    let bins = dir.join("bins.tsv");
+    let out1 = dir.join("out_sub");
+    let out2 = dir.join("out_bin");
+
+    fs::write(
+        &gfa,
+        "H\tVN:Z:1.1\n\
+         S\tc1\t*\tLN:i:5000\tdp:f:20.0\n\
+         S\tc2\t*\tLN:i:200\tdp:f:19.0\n\
+         L\tc1\t+\tc2\t+\t30M\n",
+    )
+    .unwrap();
+    fs::write(&bins, "c1\tbin1\n").unwrap();
+
+    let sub = Command::new(env!("CARGO_BIN_EXE_spades-rs"))
+        .args([
+            "binspread",
+            gfa.to_str().unwrap(),
+            bins.to_str().unwrap(),
+            out1.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        sub.status.success(),
+        "spades-rs binspread failed: {}",
+        String::from_utf8_lossy(&sub.stderr)
+    );
+    assert!(fs::read_to_string(out1.join("binning.tsv"))
+        .unwrap()
+        .contains("c2\tbin1"));
+
+    let standalone = Command::new(env!("CARGO_BIN_EXE_spades-binspreader"))
+        .args([
+            gfa.to_str().unwrap(),
+            bins.to_str().unwrap(),
+            out2.to_str().unwrap(),
+            "--bin-dist",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        standalone.status.success(),
+        "spades-binspreader failed: {}",
+        String::from_utf8_lossy(&standalone.stderr)
+    );
+    assert!(out2.join("bin_dist.tsv").exists());
+
+    // Invalid bounds must fail cleanly
+    let bad_alpha = Command::new(env!("CARGO_BIN_EXE_spades-binspreader"))
+        .args([
+            gfa.to_str().unwrap(),
+            bins.to_str().unwrap(),
+            out2.to_str().unwrap(),
+            "--labeled-alpha",
+            "1.5",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_alpha.status.success(), "must reject alpha > 1.0");
+
+    let bad_eps = Command::new(env!("CARGO_BIN_EXE_spades-binspreader"))
+        .args([
+            gfa.to_str().unwrap(),
+            bins.to_str().unwrap(),
+            out2.to_str().unwrap(),
+            "-e",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_eps.status.success(), "must reject eps <= 0");
+
+    let missing_dataset = Command::new(env!("CARGO_BIN_EXE_spades-binspreader"))
+        .args([
+            gfa.to_str().unwrap(),
+            bins.to_str().unwrap(),
+            out2.to_str().unwrap(),
+            "-l",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !missing_dataset.status.success(),
+        "must reject -l without --dataset"
+    );
+
+    let reads_no_pe = Command::new(env!("CARGO_BIN_EXE_spades-binspreader"))
+        .args([
+            gfa.to_str().unwrap(),
+            bins.to_str().unwrap(),
+            out2.to_str().unwrap(),
+            "--reads",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !reads_no_pe.status.success(),
+        "must reject --reads without --dataset or -1/-2"
+    );
+
+    let bad_bw = Command::new(env!("CARGO_BIN_EXE_spades-binspreader"))
+        .args([
+            gfa.to_str().unwrap(),
+            bins.to_str().unwrap(),
+            out2.to_str().unwrap(),
+            "-b",
+            "1.5",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_bw.status.success(), "must reject --bin-weight > 1.0");
+
+    let _ = fs::remove_dir_all(&dir);
+}

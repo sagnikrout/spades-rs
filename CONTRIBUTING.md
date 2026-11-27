@@ -22,7 +22,7 @@ cargo build --release
 
 ### 2. Running the test suite
 
-All 91 unit and integration tests must pass:
+All 108 unit and integration tests must pass:
 ```bash
 cargo test --release
 ```
