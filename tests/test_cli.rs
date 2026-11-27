@@ -325,3 +325,103 @@ fn test_binspreader_cli_and_standalone_binary() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_spaligner_cli_and_standalone_binary() {
+    let dir = temp_test_dir("spalign_cli");
+    let gfa = dir.join("graph.gfa");
+    let reads = dir.join("reads.fa");
+    let out1 = dir.join("out_sub");
+    let out2 = dir.join("out_bin");
+
+    let s1 = "AAACCCGGGTTTATACGTACGTACGTACGTACGTACGTACGT";
+    let s2 = "ACGTACGTACGTTTTAAACCCGGGCCCAAATTTTGGGCCCAA";
+    let mut read_seq = s1[..s1.len() - 12].to_string();
+    read_seq.push_str(s2);
+    fs::write(
+        &gfa,
+        format!("H\tVN:Z:1.1\nS\ts1\t{s1}\nS\ts2\t{s2}\nL\ts1\t+\ts2\t+\t12M\n"),
+    )
+    .unwrap();
+    fs::write(&reads, format!(">long1\n{read_seq}\n")).unwrap();
+
+    let sub = Command::new(env!("CARGO_BIN_EXE_spades-rs"))
+        .args([
+            "align",
+            "-g",
+            gfa.to_str().unwrap(),
+            "-s",
+            reads.to_str().unwrap(),
+            "-o",
+            out1.to_str().unwrap(),
+            "--min-len",
+            "20",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        sub.status.success(),
+        "spades-rs align failed: {}",
+        String::from_utf8_lossy(&sub.stderr)
+    );
+    assert!(fs::read_to_string(out1.join("alignment.tsv"))
+        .unwrap()
+        .contains("s1+,s2+"));
+
+    let standalone = Command::new(env!("CARGO_BIN_EXE_spades-spaligner"))
+        .args([
+            "-d",
+            "nanopore",
+            "-g",
+            gfa.to_str().unwrap(),
+            "-s",
+            reads.to_str().unwrap(),
+            "-o",
+            out2.to_str().unwrap(),
+            "-f",
+            "tsv,gaf,gpa,fasta",
+            "--min-len",
+            "20",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        standalone.status.success(),
+        "spades-spaligner failed: {}",
+        String::from_utf8_lossy(&standalone.stderr)
+    );
+    assert!(out2.join("alignment.gaf").exists());
+    assert!(out2.join("alignment.gpa").exists());
+    assert!(out2.join("alignment.fasta").exists());
+
+    let bad_threads = Command::new(env!("CARGO_BIN_EXE_spades-spaligner"))
+        .args([
+            "-g",
+            gfa.to_str().unwrap(),
+            "-s",
+            reads.to_str().unwrap(),
+            "-t",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_threads.status.success(), "must reject --threads 0");
+
+    let bad_preset = Command::new(env!("CARGO_BIN_EXE_spades-spaligner"))
+        .args([
+            "-d",
+            "illumina",
+            "-g",
+            gfa.to_str().unwrap(),
+            "-s",
+            reads.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !bad_preset.status.success(),
+        "must reject invalid datatype preset"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

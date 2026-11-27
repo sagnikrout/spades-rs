@@ -30,6 +30,10 @@ path = "src/bin/spades_eval.rs"
 name = "spades-binspreader"
 path = "src/bin/spades_binspreader.rs"
 
+[[bin]]
+name = "spades-spaligner"
+path = "src/bin/spades_spaligner.rs"
+
 [dependencies]
 rayon = "1.10"
 flate2 = "1.0"

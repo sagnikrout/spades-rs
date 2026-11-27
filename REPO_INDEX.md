@@ -8,7 +8,7 @@ Update these files on every release:
 1. `Cargo.toml`: Bump `version` and verify dependency versions.
 2. `CITATION.cff`: Update `version` and `date-released`.
 3. `README.md`: Update version badges, CLI flags, benchmark tables, and supported modes.
-4. `CONTRIBUTING.md`: Update test counts (currently 108 unit and integration tests) and toolchain requirements.
+4. `CONTRIBUTING.md`: Update test counts (currently 113 unit and integration tests) and toolchain requirements.
 5. `TECHNICAL_REPORT_AND_ROADMAP.md`: Update architecture status, completed milestones, and known limitations.
 6. `REPO_INDEX.md`: Update file list, line counts, and audit status if modules are added or removed.
 
@@ -55,7 +55,7 @@ Update these files on every release:
 | `src/qc.rs` | Read quality control (adapter trimming, sliding-window, poly-G/poly-N trimming) |
 | `src/scaffold.rs` | Contig scaffolding and local gap closing |
 | `src/simplify.rs` | Graph simplification (tip clipping, bubble popping, unitig stitching) |
-| `src/spaligner.rs` | Long-read / hybrid sequence-to-graph aligner and repeat unrolling |
+| `src/spaligner.rs` | Long-read / hybrid sequence-to-graph aligner, standalone GFA alignment, and repeat unrolling |
 | `src/splitter.rs` | Linked-read (10x Genomics) barcode-aware path splitting |
 
 ## Auxiliary Binaries (`src/bin/`)
@@ -65,6 +65,7 @@ Update these files on every release:
 | `src/bin/spades_binspreader.rs` | Standalone `spades-binspreader` binary for graph-based metagenomic bin refinement |
 | `src/bin/spades_eval.rs` | Standalone `spades-eval` binary for assembly evaluation |
 | `src/bin/spades_qc.rs` | Standalone `spades-qc` binary for read quality control |
+| `src/bin/spades_spaligner.rs` | Standalone `spades-spaligner` binary for long-read to GFA graph alignment |
 
 ## Integration Tests (`tests/`)
 
@@ -81,6 +82,7 @@ Update these files on every release:
 | `tests/test_phix_assembly.rs` | End-to-end PhiX174 WGS assembly |
 | `tests/test_pipeline.rs` | DNA primitives, Hamming distance, synthetic 100% accuracy assembly |
 | `tests/test_repeat_resolution.rs` | Mate-pair scaffolding, expander, splitter, spaligner repeat unrolling |
+| `tests/test_spaligner.rs` | Standalone GFA alignment, Dijkstra gap closing, inverted links, TSV/FASTA/GPA/GAF formats |
 
 ## Evaluation and Validation Tools (`tools/`)
 

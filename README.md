@@ -283,6 +283,18 @@ spades-binspreader assembly_graph.gfa initial_bins.tsv refined_bins_out/ --datas
 spades-rs binspread assembly_graph.gfa initial_bins.tsv refined_bins_out/ -1 r1.fq.gz -2 r2.fq.gz --sparse-propagation
 ```
 
+### 11. Long-read to GFA alignment (`spades-spaligner`)
+
+Align Nanopore, PacBio, or HiFi long reads directly to assembly graphs using collinear seed chaining and bounded Dijkstra gap closing (`TSV`, `FASTA`, `GPA`, and `GAF` outputs):
+
+```bash
+# Standalone tool
+spades-spaligner -d nanopore -g assembly_graph.gfa -s ont_reads.fq.gz -o spaligner_out/ -f tsv,gaf,gpa,fasta
+
+# Or via unified spades-rs subcommand
+spades-rs align -d pacbio -g assembly_graph.gfa -s reads.fq.gz -o spaligner_out/
+```
+
 ## Testing and validation
 
 The repository includes both native Rust tests and a real-world scenario validation harness:
@@ -293,7 +305,7 @@ The repository includes both native Rust tests and a real-world scenario validat
 cargo test --release
 ```
 
-Includes 108 tests covering DNA primitives, 256-bit SIMD k-mers, Two-Tier Bloom filters, graph simplification, 2-bit read packing, N-base handling, Stage 2 QC trimming, Stage 5 QUAST evaluation, dipSPAdes allele phasing, mate-pair scaffolding, BinSPreader graph-based bin refinement, and module workflows.
+Includes 113 tests covering DNA primitives, 256-bit SIMD k-mers, Two-Tier Bloom filters, graph simplification, 2-bit read packing, N-base handling, Stage 2 QC trimming, Stage 5 QUAST evaluation, dipSPAdes allele phasing, mate-pair scaffolding, BinSPreader graph-based bin refinement, SPAligner GFA alignment, and module workflows.
 
 ### Biological and real-world benchmark performance
 
@@ -366,7 +378,8 @@ The Rust source code is contained in `src/` (~8,500 lines across 24 source files
 | [`src/simplify.rs`](src/simplify.rs) | Tip clipping, bubble popping, and unitig stitching |
 | [`src/paired_info.rs`](src/paired_info.rs) | Paired-end library insert size estimation |
 | [`src/expander.rs`](src/expander.rs) | ExSPAnder paired-end repeat navigation |
-| [`src/spaligner.rs`](src/spaligner.rs) | Spaligner long-read graph alignment and repeat bridging |
+| [`src/spaligner.rs`](src/spaligner.rs) | SPAligner long-read GFA aligner and hybrid repeat bridging |
+| [`src/bin/spades_spaligner.rs`](src/bin/spades_spaligner.rs) | Standalone long-read to GFA alignment binary (`spades-spaligner`) |
 | [`src/splitter.rs`](src/splitter.rs) | SpLitteR linked-read barcode repeat resolution |
 | [`src/multik.rs`](src/multik.rs) | Progressive in-memory multi-k unitig seeding |
 | [`src/scaffold.rs`](src/scaffold.rs) | Scaffolding path walker and gap closing |

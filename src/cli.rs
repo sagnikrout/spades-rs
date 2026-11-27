@@ -2,6 +2,7 @@ use crate::binspreader::{run_binspreader, AssignStrategy, BinSpreadConfig, Refin
 use crate::eval::{evaluate_assembly, polish_assembly_file};
 use crate::fastq::PhredEncoding;
 use crate::qc::{process_paired_reads, process_single_reads, QcConfig};
+use crate::spaligner::{align_long_reads_to_gfa, SpalignConfig, SpalignFormat, SpalignPreset};
 use clap::{Args, ValueEnum};
 use std::path::{Path, PathBuf};
 
@@ -469,5 +470,119 @@ pub fn run_polish_cmd(args: &PolishArgs) -> anyhow::Result<()> {
         "Consensus polishing completed: {corrected} bases modified. Output saved to: {}",
         args.output.display()
     );
+    Ok(())
+}
+
+#[derive(Copy, Clone, Debug, ValueEnum)]
+pub enum SpalignPresetCli {
+    Nanopore,
+    Pacbio,
+    Hifi,
+}
+
+#[derive(Copy, Clone, Debug, ValueEnum)]
+pub enum SpalignFormatCli {
+    Tsv,
+    Fasta,
+    Gpa,
+    Gaf,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct AlignArgs {
+    #[arg(short = 'd', long = "datatype", value_enum, default_value_t = SpalignPresetCli::Nanopore)]
+    pub datatype: SpalignPresetCli,
+
+    #[arg(short = 's', long = "sequences", value_name = "FILE", required = true)]
+    pub sequences: PathBuf,
+
+    #[arg(short = 'g', long = "graph", value_name = "GFA", required = true)]
+    pub graph: PathBuf,
+
+    #[arg(
+        short = 'o',
+        long = "outdir",
+        value_name = "DIR",
+        default_value = "spaligner_result"
+    )]
+    pub outdir: PathBuf,
+
+    #[arg(short = 'k', long = "kmer", value_parser = validate_k)]
+    pub kmer: Option<usize>,
+
+    #[arg(long = "seed-k")]
+    pub seed_k: Option<usize>,
+
+    #[arg(long = "max-seed-occ", default_value_t = 12, value_parser = validate_positive_usize)]
+    pub max_seed_occ: usize,
+
+    #[arg(long = "min-len", default_value_t = 200, value_parser = validate_positive_usize)]
+    pub min_len: usize,
+
+    #[arg(
+        short = 'f',
+        long = "format",
+        value_enum,
+        value_delimiter = ',',
+        default_values_t = [SpalignFormatCli::Tsv]
+    )]
+    pub format: Vec<SpalignFormatCli>,
+
+    #[arg(short = 't', long = "threads", value_parser = validate_positive_usize)]
+    pub threads: Option<usize>,
+}
+
+pub fn run_align_cmd(args: AlignArgs) -> anyhow::Result<()> {
+    if let Some(t) = args.threads {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(t)
+            .build_global()?;
+    }
+
+    let formats = args
+        .format
+        .into_iter()
+        .map(|f| match f {
+            SpalignFormatCli::Tsv => SpalignFormat::Tsv,
+            SpalignFormatCli::Fasta => SpalignFormat::Fasta,
+            SpalignFormatCli::Gpa => SpalignFormat::Gpa,
+            SpalignFormatCli::Gaf => SpalignFormat::Gaf,
+        })
+        .collect();
+
+    let cfg = SpalignConfig {
+        preset: match args.datatype {
+            SpalignPresetCli::Nanopore => SpalignPreset::Nanopore,
+            SpalignPresetCli::Pacbio => SpalignPreset::PacBio,
+            SpalignPresetCli::Hifi => SpalignPreset::HiFi,
+        },
+        kmer_size: args.kmer,
+        seed_k: args.seed_k,
+        max_seed_occ: args.max_seed_occ,
+        min_chain_len: args.min_len,
+        formats,
+        ..Default::default()
+    };
+
+    let summary = align_long_reads_to_gfa(&args.graph, &args.sequences, &args.outdir, &cfg)?;
+    println!("===========================================================");
+    println!("        SPALIGNER: LONG READ TO GFA ALIGNMENT SUMMARY      ");
+    println!("===========================================================");
+    println!(
+        "  GFA Segments / Links:   {} / {}",
+        summary.total_segments, summary.total_links
+    );
+    println!("  Inferred Graph k:       {}", summary.inferred_k);
+    println!("  Input Long Reads:       {}", summary.total_reads);
+    println!(
+        "  Aligned Reads / Paths:  {} / {}",
+        summary.aligned_reads, summary.aligned_paths
+    );
+    println!(
+        "  Aligned Read Bases:     {} bp",
+        summary.total_aligned_bases
+    );
+    println!("  Output Directory:       {}", summary.output_dir.display());
+    println!("===========================================================");
     Ok(())
 }

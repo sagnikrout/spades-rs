@@ -1,8 +1,140 @@
+use crate::qc::FastqRecord;
 use anyhow::{Context, Result};
 use flate2::read::MultiGzDecoder;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
+
+pub fn open_text_reader(path: &Path) -> Result<BufReader<Box<dyn Read + Send>>> {
+    let file = File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
+    let is_gz = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gz"));
+    let reader: Box<dyn Read + Send> = if is_gz {
+        Box::new(MultiGzDecoder::new(file))
+    } else {
+        Box::new(file)
+    };
+    Ok(BufReader::with_capacity(512 * 1024, reader))
+}
+
+pub fn clean_read_name(raw_id: &[u8]) -> String {
+    let s = std::str::from_utf8(raw_id).unwrap_or("read");
+    s.trim_start_matches(['@', '>'])
+        .split_ascii_whitespace()
+        .next()
+        .filter(|tok| !tok.is_empty())
+        .unwrap_or("read")
+        .to_string()
+}
+
+pub struct SeqStream {
+    reader: BufReader<Box<dyn Read + Send>>,
+    pending_header: Option<Vec<u8>>,
+}
+
+impl SeqStream {
+    pub fn open(path: &Path) -> Result<Self> {
+        Ok(Self {
+            reader: open_text_reader(path)?,
+            pending_header: None,
+        })
+    }
+
+    pub fn next_record(&mut self) -> Result<Option<FastqRecord>> {
+        let mut line = Vec::with_capacity(256);
+        let header = if let Some(h) = self.pending_header.take() {
+            h
+        } else {
+            loop {
+                line.clear();
+                if self.reader.read_until(b'\n', &mut line)? == 0 {
+                    return Ok(None);
+                }
+                while line.ends_with(b"\n") || line.ends_with(b"\r") {
+                    line.pop();
+                }
+                if !line.is_empty() {
+                    break line.clone();
+                }
+            }
+        };
+
+        if header.starts_with(b"@") {
+            let mut seq = Vec::with_capacity(256);
+            if self.reader.read_until(b'\n', &mut seq)? == 0 {
+                anyhow::bail!(
+                    "Truncated FASTQ sequence for {}",
+                    String::from_utf8_lossy(&header)
+                );
+            }
+            while seq.ends_with(b"\n") || seq.ends_with(b"\r") {
+                seq.pop();
+            }
+            let mut sep = Vec::with_capacity(64);
+            if self.reader.read_until(b'\n', &mut sep)? == 0 {
+                anyhow::bail!(
+                    "Truncated FASTQ separator for {}",
+                    String::from_utf8_lossy(&header)
+                );
+            }
+            let mut qual = Vec::with_capacity(seq.len());
+            if self.reader.read_until(b'\n', &mut qual)? == 0 {
+                anyhow::bail!(
+                    "Truncated FASTQ quality for {}",
+                    String::from_utf8_lossy(&header)
+                );
+            }
+            while qual.ends_with(b"\n") || qual.ends_with(b"\r") {
+                qual.pop();
+            }
+            if seq.len() != qual.len() {
+                anyhow::bail!(
+                    "Malformed FASTQ '{}': seq len {} != qual len {}",
+                    String::from_utf8_lossy(&header),
+                    seq.len(),
+                    qual.len()
+                );
+            }
+            Ok(Some(FastqRecord {
+                id: header,
+                seq,
+                qual,
+            }))
+        } else if header.starts_with(b">") {
+            let mut fq_id = header;
+            fq_id[0] = b'@';
+            let mut seq = Vec::with_capacity(256);
+            loop {
+                line.clear();
+                if self.reader.read_until(b'\n', &mut line)? == 0 {
+                    break;
+                }
+                while line.ends_with(b"\n") || line.ends_with(b"\r") {
+                    line.pop();
+                }
+                if line.starts_with(b">") {
+                    self.pending_header = Some(line);
+                    break;
+                }
+                if !line.is_empty() {
+                    seq.extend_from_slice(&line);
+                }
+            }
+            let qual = vec![b'I'; seq.len()];
+            Ok(Some(FastqRecord {
+                id: fq_id,
+                seq,
+                qual,
+            }))
+        } else {
+            anyhow::bail!(
+                "Unrecognized read record header: {}",
+                String::from_utf8_lossy(&header)
+            );
+        }
+    }
+}
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum PhredEncoding {

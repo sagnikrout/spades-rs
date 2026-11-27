@@ -38,3 +38,6 @@ pub use modes::{
 };
 pub use multik::{run_multik_assembly, MultiKConfig};
 pub use packed_reads::PackedReads;
+pub use spaligner::{
+    align_long_reads_to_gfa, SpalignConfig, SpalignFormat, SpalignPreset, SpalignSummary,
+};
