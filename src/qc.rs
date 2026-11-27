@@ -654,6 +654,9 @@ pub fn process_paired_reads(
     unpaired_out_path: Option<&Path>,
     cfg: &QcConfig,
 ) -> Result<QcReport> {
+    if cfg.window_size == 0 {
+        anyhow::bail!("QC window_size must be >= 1");
+    }
     let (mut reads1, enc1) = read_fastq_records(r1_path)?;
     let (mut reads2, enc2) = read_fastq_records(r2_path)?;
 
@@ -842,6 +845,9 @@ pub fn process_single_reads(
     output_path: &Path,
     cfg: &QcConfig,
 ) -> Result<QcReport> {
+    if cfg.window_size == 0 {
+        anyhow::bail!("QC window_size must be >= 1");
+    }
     if input_path == output_path {
         anyhow::bail!("QC output path must be distinct from input path");
     }

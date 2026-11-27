@@ -1,0 +1,206 @@
+//! CLI integration tests for `spades-rs`, `spades-qc`, and `spades-eval` binaries.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+fn temp_test_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("spades_cli_test_{name}_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp test dir");
+    dir
+}
+
+#[test]
+fn test_polish_requires_reads() {
+    let dir = temp_test_dir("polish_req");
+    let contigs = dir.join("c.fasta");
+    fs::write(&contigs, ">c1\nACGTACGTACGTACGTACGTACGTACGT\n").unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_spades-rs"))
+        .args(["polish", contigs.to_str().unwrap()])
+        .output()
+        .expect("run spades-rs polish");
+
+    assert!(
+        !out.status.success(),
+        "spades-rs polish without --reads must fail"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_qc_rejects_zero_window_size_and_zero_threads() {
+    let dir = temp_test_dir("qc_bounds");
+    let fq = dir.join("r.fq");
+    fs::write(
+        &fq,
+        "@r1\nACGTACGTACGTACGTACGTACGTACGTACGT\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n",
+    )
+    .unwrap();
+
+    for bin in [
+        env!("CARGO_BIN_EXE_spades-qc"),
+        env!("CARGO_BIN_EXE_spades-rs"),
+    ] {
+        let mut args = Vec::new();
+        if bin == env!("CARGO_BIN_EXE_spades-rs") {
+            args.push("qc");
+        }
+        args.extend(["-s", fq.to_str().unwrap(), "--window-size", "0"]);
+        let out = Command::new(bin).args(&args).output().unwrap();
+        assert!(!out.status.success(), "{bin} must reject --window-size 0");
+    }
+
+    let out_t0 = Command::new(env!("CARGO_BIN_EXE_spades-qc"))
+        .args(["-s", fq.to_str().unwrap(), "-t", "0"])
+        .output()
+        .unwrap();
+    assert!(!out_t0.status.success(), "spades-qc must reject -t 0");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_qc_and_eval_json_output_and_error_paths() {
+    let dir = temp_test_dir("qc_eval_json");
+    let fq = dir.join("reads.fq");
+    let clean = dir.join("clean.fq");
+    let qc_json = dir.join("qc.json");
+    fs::write(
+        &fq,
+        "@r1\nACGTACGTACGTACGTACGTACGTACGTACGT\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n",
+    )
+    .unwrap();
+
+    let qc_out = Command::new(env!("CARGO_BIN_EXE_spades-qc"))
+        .args([
+            "-s",
+            fq.to_str().unwrap(),
+            "-o",
+            clean.to_str().unwrap(),
+            "--json",
+            qc_json.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        qc_out.status.success(),
+        "spades-qc failed: {}",
+        String::from_utf8_lossy(&qc_out.stderr)
+    );
+    let qc_str = fs::read_to_string(&qc_json).unwrap();
+    assert!(qc_str.contains("\"clean\""));
+
+    let contigs = dir.join("contigs.fasta");
+    let eval_json = dir.join("eval.json");
+    fs::write(&contigs, ">c1\nACGTACGTACGTACGTACGTACGTACGTACGT\n").unwrap();
+
+    let eval_out = Command::new(env!("CARGO_BIN_EXE_spades-eval"))
+        .args([
+            contigs.to_str().unwrap(),
+            "-l",
+            "10",
+            "--json",
+            eval_json.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        eval_out.status.success(),
+        "spades-eval failed: {}",
+        String::from_utf8_lossy(&eval_out.stderr)
+    );
+    let eval_str = fs::read_to_string(&eval_json).unwrap();
+    assert!(eval_str.contains("\"total_contigs\": 1"));
+
+    // Invalid k and missing file on spades-eval
+    let bad_k = Command::new(env!("CARGO_BIN_EXE_spades-eval"))
+        .args([contigs.to_str().unwrap(), "-k", "32"])
+        .output()
+        .unwrap();
+    assert!(!bad_k.status.success(), "spades-eval must reject even -k");
+
+    let missing = Command::new(env!("CARGO_BIN_EXE_spades-eval"))
+        .arg(dir.join("does_not_exist.fasta"))
+        .output()
+        .unwrap();
+    assert!(
+        !missing.status.success(),
+        "spades-eval must fail on missing file"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_assemble_custom_output_stem_scaffolds_and_bounds() {
+    let dir = temp_test_dir("assemble_out");
+    let fasta_in = dir.join("input_1x.fasta");
+    let mut state: u64 = 0x1234_5678_9abc_def0;
+    let mut seq = String::with_capacity(320);
+    for _ in 0..320 {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        seq.push(match (state >> 32) % 4 {
+            0 => 'A',
+            1 => 'C',
+            2 => 'G',
+            _ => 'T',
+        });
+    }
+    fs::write(&fasta_in, format!(">seq1\n{seq}\n")).unwrap();
+
+    let out_file = dir.join("custom_run.fasta");
+    let out = Command::new(env!("CARGO_BIN_EXE_spades-rs"))
+        .args([
+            "assemble",
+            "-i",
+            fasta_in.to_str().unwrap(),
+            "-o",
+            out_file.to_str().unwrap(),
+            "-c",
+            "1",
+            "-k",
+            "31",
+            "--no-polish",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "assemble -c 1 failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    assert!(out_file.exists(), "custom contigs output missing");
+    assert!(
+        dir.join("custom_run_scaffolds.fasta").exists(),
+        "derived <stem>_scaffolds.fasta missing"
+    );
+    assert!(
+        !dir.join("scaffolds.fasta").exists(),
+        "hardcoded scaffolds.fasta must not be written for custom output file"
+    );
+    assert!(dir.join("custom_run.gfa").exists(), "GFA output missing");
+    assert!(
+        fs::read_to_string(&out_file).unwrap().contains(">contig_1"),
+        "1x FASTA input with -c 1 should produce at least 1 contig"
+    );
+
+    // Negative coverage and --threads 0 must be rejected
+    let neg_cov = Command::new(env!("CARGO_BIN_EXE_spades-rs"))
+        .args(["assemble", "-i", fasta_in.to_str().unwrap(), "-c", "-1.0"])
+        .output()
+        .unwrap();
+    assert!(!neg_cov.status.success(), "must reject negative --coverage");
+
+    let zero_threads = Command::new(env!("CARGO_BIN_EXE_spades-rs"))
+        .args(["assemble", "-i", fasta_in.to_str().unwrap(), "-t", "0"])
+        .output()
+        .unwrap();
+    assert!(!zero_threads.status.success(), "must reject --threads 0");
+
+    let _ = fs::remove_dir_all(&dir);
+}

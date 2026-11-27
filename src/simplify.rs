@@ -14,6 +14,8 @@ pub struct Simplifier {
     pub min_length: usize,
     /// Preserves alternative splicing bubbles and low-expression transcript tips when enabled (`rnaSPAdes` mode).
     pub is_rna: bool,
+    /// Preserves uneven low-abundance metagenomic / single-cell unitigs (`metaSPAdes` / `scSPAdes`).
+    pub preserve_low_abundance: bool,
 }
 
 impl Simplifier {
@@ -24,7 +26,42 @@ impl Simplifier {
             min_coverage,
             min_length,
             is_rna: false,
+            preserve_low_abundance: false,
         }
+    }
+
+    /// Computes a length-weighted median coverage over long unitigs so short error tips
+    /// cannot skew the global coverage estimate downward.
+    fn weighted_median_coverage(&self, unitigs: &[Unitig]) -> f64 {
+        let long_cutoff = (3 * self.k).max(self.min_length);
+        let mut samples: Vec<(f64, usize)> = unitigs
+            .iter()
+            .filter(|u| u.sequence.len() >= long_cutoff)
+            .map(|u| (u.mean_coverage, u.sequence.len()))
+            .collect();
+
+        if samples.is_empty() {
+            samples = unitigs
+                .iter()
+                .filter(|u| u.sequence.len() >= self.k)
+                .map(|u| (u.mean_coverage, u.sequence.len()))
+                .collect();
+        }
+        if samples.is_empty() {
+            return self.min_coverage;
+        }
+
+        samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let total_len: usize = samples.iter().map(|&(_, len)| len).sum();
+        let half = total_len.div_ceil(2);
+        let mut cum = 0usize;
+        for (cov, len) in samples {
+            cum += len;
+            if cum >= half {
+                return cov;
+            }
+        }
+        self.min_coverage
     }
 
     /// Prunes dead-end tips, pops error bubbles, and stitches non-branching unitigs iteratively.
@@ -33,21 +70,9 @@ impl Simplifier {
             return unitigs;
         }
 
-        // 1. Calculate median coverage of significant unitigs (>= k)
-        let mut significant_covs: Vec<f64> = unitigs
-            .iter()
-            .filter(|u| u.sequence.len() >= self.k)
-            .map(|u| u.mean_coverage)
-            .collect();
-        significant_covs.sort_by(|a, b| a.total_cmp(b));
+        let median_cov = self.weighted_median_coverage(&unitigs);
 
-        let median_cov = if !significant_covs.is_empty() {
-            significant_covs[significant_covs.len() / 2]
-        } else {
-            self.min_coverage
-        };
-
-        let dynamic_tip_threshold = if self.is_rna {
+        let dynamic_tip_threshold = if self.is_rna || self.preserve_low_abundance {
             self.min_coverage.min(2.0)
         } else {
             (median_cov * 0.15).max(self.min_coverage)
@@ -90,23 +115,13 @@ impl Simplifier {
         final_contigs
     }
 
-    /// Filters dead-end tips and sequencing artifacts with length-awareness.
+    /// Filters dead-end tips and short low-coverage error branches with length-awareness.
     /// Structural tip clipping uses `2 * k` (while `self.min_length` is enforced at final output).
     pub fn clip_tips(&self, unitigs: Vec<Unitig>, dynamic_tip_threshold: f64) -> Vec<Unitig> {
         let tip_max_len = 2 * self.k;
         unitigs
             .into_iter()
-            .filter(|u| {
-                // If a dead-end branch is longer than or equal to 2*k base pairs,
-                // do not prune it based on low coverage alone.
-                // True sequencing errors virtually never generate an unbroken, unbranched error chain of 2*k bases.
-                // Keep the low-coverage cutoff strictly for short tips (< 2*k).
-                if u.sequence.len() >= tip_max_len {
-                    true
-                } else {
-                    u.mean_coverage >= dynamic_tip_threshold
-                }
-            })
+            .filter(|u| u.sequence.len() >= tip_max_len || u.mean_coverage >= dynamic_tip_threshold)
             .collect()
     }
 

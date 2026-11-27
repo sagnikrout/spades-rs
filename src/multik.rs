@@ -4,7 +4,9 @@
 //! Resolves repeats progressively using increasing k-mer lengths while preserving
 //! connectivity from smaller k-mers.
 
-use crate::assemble::{run_assembly_with_packed_reads, AssemblerConfig, AssemblyResult};
+use crate::assemble::{
+    run_assembly_with_packed_reads, AssemblerConfig, AssemblyMode, AssemblyResult, PolishMode,
+};
 use crate::packed_reads::PackedReads;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -21,22 +23,12 @@ pub struct MultiKConfig {
     pub bloom_bits: usize,
     /// Whether to run BayesHammer-style single-base read error correction before graph construction.
     pub error_correct: bool,
-    /// Enables metagenomic assembly mode (`metaSPAdes`).
-    pub is_meta: bool,
-    /// Enables plasmid extraction mode (`plasmidSPAdes`).
-    pub is_plasmid: bool,
-    /// Enables transcriptome assembly mode (`rnaSPAdes`).
-    pub is_rna: bool,
-    /// Enables single-cell MDA assembly mode (`scSPAdes`).
-    pub is_sc: bool,
-    /// Enables diploid assembly mode (`dipSPAdes`).
-    pub is_diploid: bool,
+    /// Specialized biological assembly mode.
+    pub mode: AssemblyMode,
     /// Optional paths to mate-pair library forward and reverse reads (3-8 kb insert).
     pub mate_pairs: Option<(PathBuf, PathBuf)>,
-    /// Whether to run post-assembly read-alignment consensus polishing on the final $k$-mer step.
-    pub polish: bool,
-    /// Enables mismatch-intolerant diploid-aware consensus polishing (`--careful`).
-    pub careful: bool,
+    /// Consensus base polishing mode on the final $k$-mer step.
+    pub polish: PolishMode,
     /// Indicates that each input FASTQ file contains interleaved forward (`R1`) and reverse (`R2`) mates.
     pub interleaved: bool,
     /// Optional paths to long-read FASTQ/FASTA files (PacBio or Oxford Nanopore) for hybrid repeat resolution.
@@ -57,14 +49,9 @@ impl Default for MultiKConfig {
             min_contig_len: 200,
             bloom_bits: 512 * 1024 * 1024,
             error_correct: false,
-            is_meta: false,
-            is_plasmid: false,
-            is_rna: false,
-            is_sc: false,
-            is_diploid: false,
+            mode: AssemblyMode::Standard,
             mate_pairs: None,
-            polish: true,
-            careful: false,
+            polish: PolishMode::Standard,
             interleaved: false,
             long_reads: None,
             linked_reads: None,
@@ -117,24 +104,29 @@ pub fn run_multik_assembly<P: AsRef<Path> + Sync>(
             prior_contigs.as_ref().map(|p| p.len()).unwrap_or(0)
         );
 
+        let sub_mode = match config.mode {
+            AssemblyMode::Plasmid | AssemblyMode::Diploid if !is_last_step => {
+                AssemblyMode::Standard
+            }
+            other => other,
+        };
         let sub_config = AssemblerConfig {
             k,
             min_coverage: config.min_coverage,
             min_contig_len: config.min_contig_len,
             bloom_bits: config.bloom_bits,
             error_correct: config.error_correct,
-            is_meta: config.is_meta,
-            is_plasmid: config.is_plasmid && is_last_step,
-            is_rna: config.is_rna,
-            is_sc: config.is_sc,
-            is_diploid: config.is_diploid && is_last_step,
+            mode: sub_mode,
             mate_pairs: if is_last_step {
                 config.mate_pairs.clone()
             } else {
                 None
             },
-            polish: config.polish && is_last_step, // Polish on final assembly
-            careful: config.careful && is_last_step,
+            polish: if is_last_step {
+                config.polish
+            } else {
+                PolishMode::Disabled
+            },
             interleaved: config.interleaved,
             long_reads: if is_last_step {
                 config.long_reads.clone()

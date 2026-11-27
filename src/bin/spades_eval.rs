@@ -1,21 +1,9 @@
 //! Standalone CLI binary (`spades-eval`) for QUAST-style assembly evaluation and consensus polishing.
 
 use clap::Parser;
-use spades_rs::eval::{evaluate_assembly, polish_assembly_file};
+use spades_rs::cli::{run_eval_on_target, EvalArgs, PolishTuningArgs};
+use spades_rs::eval::polish_assembly_file;
 use std::path::PathBuf;
-
-fn validate_k(s: &str) -> Result<usize, String> {
-    let k: usize = s
-        .parse()
-        .map_err(|_| format!("`{}` isn't a valid integer", s))?;
-    if !(11..=127).contains(&k) {
-        return Err(format!("k-mer size must be between 11 and 127 (got {})", k));
-    }
-    if k.is_multiple_of(2) {
-        return Err(format!("k-mer size must be an odd integer (got {})", k));
-    }
-    Ok(k)
-}
 
 #[derive(Parser, Debug)]
 #[command(name = "spades-eval")]
@@ -25,17 +13,8 @@ fn validate_k(s: &str) -> Result<usize, String> {
     after_help = "Examples:\n  spades-eval contigs.fasta\n  spades-eval contigs.fasta -r reference.fasta --json report.json\n  spades-eval contigs.fasta --polish --reads r1.fq.gz,r2.fq.gz -o polished.fasta"
 )]
 struct Cli {
-    /// Assembly contigs or scaffolds FASTA file (plain text or .gz)
-    #[arg(value_name = "CONTIGS")]
-    contigs: PathBuf,
-
-    /// Reference genome FASTA file for genome fraction and mismatch scoring
-    #[arg(short = 'r', long = "reference", value_name = "FILE")]
-    reference: Option<PathBuf>,
-
-    /// Minimum contig length cutoff (bp)
-    #[arg(short = 'l', long = "min-len", default_value_t = 200)]
-    min_len: usize,
+    #[command(flatten)]
+    eval: EvalArgs,
 
     /// Enable read-based consensus base polishing before evaluation
     #[arg(long, requires = "reads")]
@@ -49,21 +28,8 @@ struct Cli {
     #[arg(short = 'o', long = "output", value_name = "FILE", requires = "polish")]
     output: Option<PathBuf>,
 
-    /// K-mer size for polishing alignment anchors (odd integer between 11 and 127)
-    #[arg(short = 'k', default_value_t = 21, value_parser = validate_k)]
-    k: usize,
-
-    /// Minimum coverage threshold required to alter a consensus base
-    #[arg(long = "min-coverage", default_value_t = 5)]
-    min_coverage: u32,
-
-    /// Enable careful polishing mode
-    #[arg(long)]
-    careful: bool,
-
-    /// Save machine-readable evaluation report to JSON file
-    #[arg(long = "json", value_name = "FILE")]
-    json: Option<PathBuf>,
+    #[command(flatten)]
+    tuning: PolishTuningArgs,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -76,39 +42,35 @@ fn main() -> anyhow::Result<()> {
         let out_contigs = cli
             .output
             .unwrap_or_else(|| PathBuf::from("polished_contigs.fasta"));
-        if out_contigs == cli.contigs {
+        if out_contigs == cli.eval.contigs {
             anyhow::bail!(
-                "Output path {:?} cannot be identical to input contigs path to prevent data loss",
-                out_contigs
+                "Output path {} cannot be identical to input contigs path to prevent data loss",
+                out_contigs.display()
             );
         }
 
         println!("Running Stage 5 standalone consensus base polishing...");
         let corrected = polish_assembly_file(
-            &cli.contigs,
+            &cli.eval.contigs,
             &reads,
             &out_contigs,
-            cli.k,
-            cli.min_coverage,
-            cli.careful,
+            cli.tuning.k,
+            cli.tuning.min_coverage,
+            cli.tuning.careful,
         )?;
         println!(
-            "Consensus polishing completed: {} bases modified. Output saved to: {:?}",
-            corrected, out_contigs
+            "Consensus polishing completed: {corrected} bases modified. Output saved to: {}",
+            out_contigs.display()
         );
         out_contigs
     } else {
-        cli.contigs
+        cli.eval.contigs
     };
 
-    let metrics = evaluate_assembly(&target_eval_file, cli.reference.as_deref(), cli.min_len)?;
-
-    metrics.print_summary();
-
-    if let Some(json_path) = cli.json {
-        std::fs::write(&json_path, metrics.to_json())?;
-        println!("  Evaluation JSON report saved to: {:?}", json_path);
-    }
-
-    Ok(())
+    run_eval_on_target(
+        &target_eval_file,
+        cli.eval.reference.as_deref(),
+        cli.eval.min_len,
+        cli.eval.json.as_deref(),
+    )
 }

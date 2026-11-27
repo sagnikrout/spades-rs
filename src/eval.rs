@@ -497,6 +497,9 @@ pub fn polish_assembly_file(
             contigs_out
         );
     }
+    if reads_paths.is_empty() {
+        anyhow::bail!("Polishing requires at least one read file");
+    }
     let fasta_entries = read_fasta_sequences(contigs_in)?;
     let unitigs: Vec<Unitig> = fasta_entries
         .into_iter()

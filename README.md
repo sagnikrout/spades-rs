@@ -75,7 +75,7 @@ chmod +x /usr/local/bin/spades-rs
 
 ### Build from source
 
-Building requires Rust 1.75 or newer on a 64-bit platform:
+Building requires Rust 1.87 or newer on a 64-bit platform:
 
 ```bash
 git clone https://github.com/sagnikrout/spades-rs.git

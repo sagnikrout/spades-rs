@@ -216,8 +216,11 @@ impl Scaffolder {
         let mut scaffold_id = 0;
         let gap_closer = LocalGapCloser::default();
 
-        // Decode a bounded pool of candidate reads for local gap closure when packed reads are provided
+        // Decode a bounded pool of candidate reads and pre-index by canonical k-mer
+        // so each scaffold gap only builds a local graph over matching reads.
         let mut decoded_pool: Vec<Vec<u8>> = Vec::new();
+        let mut read_kmer_index: HashMap<u64, Vec<usize>> = HashMap::new();
+        let index_k = gap_closer.k;
         if let Some(p_store) = packed {
             let total_reads = p_store.len();
             if total_reads > 0 {
@@ -227,11 +230,22 @@ impl Scaffolder {
                 for idx in (0..total_reads).step_by(step).take(max_sample) {
                     let mut buf = Vec::new();
                     p_store.get_read(idx, &mut buf);
+                    let r_idx = decoded_pool.len();
+                    if index_k > 0 && index_k <= 32 && buf.len() >= index_k {
+                        let k_step = (index_k / 2).max(1);
+                        for pos in (0..=(buf.len() - index_k)).step_by(k_step) {
+                            if let Some(km) = string_to_kmer(&buf[pos..pos + index_k], index_k) {
+                                let (can, _) = crate::dna::canonical_kmer_u64(km, index_k);
+                                read_kmer_index.entry(can).or_default().push(r_idx);
+                            }
+                        }
+                    }
                     decoded_pool.push(buf);
                 }
             }
         }
-        let candidate_refs: Vec<&[u8]> = decoded_pool.iter().map(|v| v.as_slice()).collect();
+        let mut selected_indices: Vec<usize> = Vec::new();
+        let mut candidate_refs: Vec<&[u8]> = Vec::new();
 
         for i in 0..n {
             if visited[i] {
@@ -254,6 +268,31 @@ impl Scaffolder {
                 }
 
                 let next_seq = &contigs[next_idx].sequence;
+                selected_indices.clear();
+                candidate_refs.clear();
+                if index_k > 0 && index_k <= 32 && !read_kmer_index.is_empty() {
+                    let left_tail = &current_seq[current_seq.len().saturating_sub(250)..];
+                    let right_head = &next_seq[..next_seq.len().min(250)];
+                    for flank in [left_tail, right_head] {
+                        if flank.len() >= index_k {
+                            for pos in 0..=(flank.len() - index_k) {
+                                if let Some(km) =
+                                    string_to_kmer(&flank[pos..pos + index_k], index_k)
+                                {
+                                    let (can, _) = crate::dna::canonical_kmer_u64(km, index_k);
+                                    if let Some(indices) = read_kmer_index.get(&can) {
+                                        selected_indices.extend_from_slice(indices);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    selected_indices.sort_unstable();
+                    selected_indices.dedup();
+                    for &r_idx in &selected_indices {
+                        candidate_refs.push(decoded_pool[r_idx].as_slice());
+                    }
+                }
                 if let Some(merged) = gap_closer.close_gap(&current_seq, next_seq, &candidate_refs)
                 {
                     current_seq = merged;

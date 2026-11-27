@@ -20,6 +20,7 @@ compile_error!("spades-rs requires a 64-bit architecture (x86_64, aarch64, riscv
 
 pub mod assemble;
 pub mod bloom;
+pub mod cli;
 pub mod dna;
 pub mod eval;
 pub mod expander;
@@ -40,7 +41,9 @@ pub mod spaligner;
 pub mod splitter;
 
 // Re-exports for convenience and backward compatibility
-pub use assemble::{run_assembly, AssemblerConfig, AssemblyResult, AssemblyStats};
+pub use assemble::{
+    run_assembly, AssemblerConfig, AssemblyMode, AssemblyResult, AssemblyStats, PolishMode,
+};
 pub use bloom::TwoTierFilter;
 pub use dna::Kmer256;
 pub use graph::Unitig;
