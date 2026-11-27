@@ -1,25 +1,14 @@
-//! Bidirected Compacted de Bruijn Graph (cDBG) Engine.
-//!
-//! Models double-stranded DNA where each vertex is a canonical k-mer with two orientations:
-//! - Forward (false): sequence = kmer
-//! - Reverse (true): sequence = revcomp(kmer)
-//!
-//! Compacts non-branching paths into maximal Unitigs.
-
 use crate::dna::Kmer256;
 use hashbrown::{HashMap, HashSet};
 
-/// An oriented k-mer in the bidirected de Bruijn graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct OrientedKmer {
-    /// Canonical (lexicographically smaller of forward and reverse-complement) packed $k$-mer.
     pub kmer: Kmer256,
-    /// Orientation flag: `false` for forward (`kmer`), `true` for reverse-complement (`kmer.revcomp(k)`).
+
     pub is_rc: bool,
 }
 
 impl OrientedKmer {
-    /// Returns the explicit 2-bit $k$-mer sequence in its current orientation.
     #[inline(always)]
     pub fn explicit_seq(&self, k: usize) -> Kmer256 {
         if !self.is_rc {
@@ -29,7 +18,6 @@ impl OrientedKmer {
         }
     }
 
-    /// Returns the opposite-strand twin of this oriented $k$-mer (same canonical $k$-mer with flipped `is_rc`).
     #[inline(always)]
     pub fn twin(&self) -> Self {
         Self {
@@ -39,29 +27,24 @@ impl OrientedKmer {
     }
 }
 
-/// A maximal non-branching path of oriented k-mers.
 #[derive(Clone, Debug)]
 pub struct Unitig {
-    /// Unique numeric identifier of the unitig or contig within the current graph.
     pub id: usize,
-    /// Spelled ASCII nucleotide sequence (`A`, `C`, `G`, `T`, or `N` in scaffold gaps).
+
     pub sequence: Vec<u8>,
-    /// Mean $k$-mer multiplicity (coverage depth) across the unitig.
+
     pub mean_coverage: f64,
-    /// Total number of $k$-mers compacted into this unitig.
+
     pub kmers_count: usize,
 }
 
-/// Bidirected compacted de Bruijn graph represented as a collection of maximal [`Unitig`]s.
 pub struct CompactedGraph {
-    /// $k$-mer size used to construct the graph.
     pub k: usize,
-    /// Maximal non-branching unitigs extracted from the graph.
+
     pub unitigs: Vec<Unitig>,
 }
 
 impl CompactedGraph {
-    /// Builds maximal unitigs from the solid canonical k-mers.
     pub fn build(
         k: usize,
         solid_kmers: &HashSet<Kmer256>,
@@ -74,7 +57,6 @@ impl CompactedGraph {
             };
         }
 
-        // Helper closures for getting successors and predecessors
         let get_successors = |ok: OrientedKmer| -> Vec<OrientedKmer> {
             let s = ok.explicit_seq(k);
             let mut succs = Vec::with_capacity(4);
@@ -112,17 +94,17 @@ impl CompactedGraph {
 
                     let succs = get_successors(curr);
                     if succs.len() != 1 {
-                        break; // Branch point or dead end
+                        break;
                     }
 
                     let next_ok = succs[0];
                     if visited.contains(&next_ok.kmer) {
-                        break; // Cycle or visited
+                        break;
                     }
 
                     let preds_of_next = get_predecessors(next_ok);
                     if preds_of_next.len() != 1 {
-                        break; // Merge point
+                        break;
                     }
 
                     curr = next_ok;
@@ -181,7 +163,6 @@ impl CompactedGraph {
         let mut unitigs = Vec::new();
         let mut unitig_id = 0;
 
-        // Pass 1: Traverse paths starting preferentially from boundary nodes
         for &kmer in solid_kmers {
             if visited.contains(&kmer) {
                 continue;
@@ -199,7 +180,7 @@ impl CompactedGraph {
                         let pred_rev_node = preds_rev[0];
                         let succs_of_rev_pred = get_successors(pred_rev_node);
                         if succs_of_rev_pred.len() == 1 && !visited.contains(&pred_rev_node.kmer) {
-                            continue; // Interior node of an unvisited path; defer to boundary or Pass 2
+                            continue;
                         } else {
                             start_ok = start_ok.twin();
                         }
@@ -216,7 +197,6 @@ impl CompactedGraph {
             }
         }
 
-        // Pass 2: Recover isolated cycles and any remaining unvisited paths
         for &kmer in solid_kmers {
             if visited.contains(&kmer) {
                 continue;

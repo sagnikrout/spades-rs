@@ -1,23 +1,17 @@
-//! High-throughput FASTQ / FASTA stream parser supporting gzip compression,
-//! Phred quality score auto-detection (Phred-33 vs Phred-64), and linked-read barcode parsing.
-
 use anyhow::{Context, Result};
 use flate2::read::MultiGzDecoder;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
-/// Quality score encoding format.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum PhredEncoding {
-    /// Phred+33 (Sanger, Illumina 1.8+, standard).
     Phred33,
-    /// Phred+64 (Solexa, Illumina 1.3-1.7).
+
     Phred64,
 }
 
 impl PhredEncoding {
-    /// Returns the ASCII byte offset (`33` for Phred+33 or `64` for Phred+64) subtracted to obtain the Phred score.
     #[inline(always)]
     pub fn offset(&self) -> u8 {
         match self {
@@ -27,7 +21,6 @@ impl PhredEncoding {
     }
 }
 
-/// Auto-detects Phred quality score offset from a slice of ASCII quality characters.
 pub fn detect_phred_offset(qualities: &[u8]) -> PhredEncoding {
     let mut min_q = 255u8;
     let mut max_q = 0u8;
@@ -39,28 +32,23 @@ pub fn detect_phred_offset(qualities: &[u8]) -> PhredEncoding {
         }
     }
 
-    // Characters between 33 and 58 ('!' through ':') can only exist in Phred+33.
     if min_q < 59 {
         PhredEncoding::Phred33
     } else if max_q > 74 {
-        // High ASCII qualities with min >= 64 indicate Phred+64.
         PhredEncoding::Phred64
     } else {
-        // Default to the modern genomics standard (Phred+33)
         PhredEncoding::Phred33
     }
 }
 
-/// Configuration for read quality filtering and adapter/tail trimming.
 #[derive(Clone, Debug)]
 pub struct QualityFilterConfig {
-    /// Minimum Phred quality score (e.g. Q10 or Q15). Bases below this at the 3' end are trimmed.
     pub min_quality: u8,
-    /// Minimum read length after trimming to keep.
+
     pub min_read_len: usize,
-    /// Maximum number of uncalled 'N' bases allowed in a read.
+
     pub max_ns: usize,
-    /// Manual override for Phred encoding, or None to auto-detect.
+
     pub phred_override: Option<PhredEncoding>,
 }
 
@@ -75,16 +63,13 @@ impl Default for QualityFilterConfig {
     }
 }
 
-/// A sequencing read accompanied by an optional linked-read barcode (e.g. 10x Genomics or TELL-Seq).
 #[derive(Clone, Debug)]
 pub struct LinkedReadRecord {
-    /// 64-bit encoded or hashed molecular barcode extracted from `BX:Z:`, `BC:Z:`, or `#barcode` header tags.
     pub barcode: Option<u64>,
-    /// Unpacked ASCII nucleotide sequence of the read.
+
     pub seq: Vec<u8>,
 }
 
-/// Extracts a 10x / TELL-Seq barcode from a FASTQ header line (e.g. `BX:Z:ACGT...` or `BC:Z:ACGT...`).
 pub fn extract_barcode_from_header(header: &[u8]) -> Option<u64> {
     let header_str = std::str::from_utf8(header).ok()?;
     for token in header_str.split_whitespace() {
@@ -95,7 +80,7 @@ pub fn extract_barcode_from_header(header: &[u8]) -> Option<u64> {
             return encode_barcode_str(bc_str);
         }
     }
-    // Check delimiter format `@read_id#ACGT...`
+
     if let Some(pos) = header_str.find('#') {
         let tail = header_str[pos + 1..]
             .split_whitespace()
@@ -107,10 +92,9 @@ pub fn extract_barcode_from_header(header: &[u8]) -> Option<u64> {
     None
 }
 
-/// Encodes an ASCII barcode (up to 32 bp) into a 64-bit integer, or hashes it if longer.
 fn encode_barcode_str(bc_str: &str) -> Option<u64> {
     let clean_str = bc_str.trim();
-    // Strip trailing -1, -2, etc. multiplex suffix if present
+
     let clean_str = if let Some(idx) = clean_str.rfind('-') {
         let suffix = &clean_str[idx + 1..];
         if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
@@ -142,7 +126,6 @@ fn encode_barcode_str(bc_str: &str) -> Option<u64> {
         }
         Some(val)
     } else {
-        // 64-bit FNV-1a hash fallback for non-canonical barcodes
         let mut hash = 0xcbf29ce484222325u64;
         for b in clean_str.bytes() {
             hash ^= b as u64;
@@ -152,12 +135,10 @@ fn encode_barcode_str(bc_str: &str) -> Option<u64> {
     }
 }
 
-/// Reads all valid DNA sequences from a FASTQ or FASTA file (plain text or gzip).
 pub fn parse_reads_from_file<P: AsRef<Path>>(path: P) -> Result<Vec<Vec<u8>>> {
     parse_reads_with_quality(path, None)
 }
 
-/// Reads all valid DNA sequences with optional quality-based trimming and filtering.
 pub fn parse_reads_with_quality<P: AsRef<Path>>(
     path: P,
     filter: Option<&QualityFilterConfig>,
@@ -177,12 +158,11 @@ pub fn parse_reads_with_quality<P: AsRef<Path>>(
     let mut buf_reader = BufReader::with_capacity(512 * 1024, reader);
     let mut sequences = Vec::with_capacity(100_000);
 
-    // Peek at first non-whitespace byte to determine format: '@' for FASTQ, '>' for FASTA
     let mut first_byte = [0u8; 1];
     loop {
         let n = buf_reader.read(&mut first_byte)?;
         if n == 0 {
-            return Ok(sequences); // empty or whitespace-only file
+            return Ok(sequences);
         }
         if !first_byte[0].is_ascii_whitespace() {
             break;
@@ -205,7 +185,6 @@ pub fn parse_reads_with_quality<P: AsRef<Path>>(
         let mut qual_buf = Vec::with_capacity(512);
         let mut sep = Vec::with_capacity(128);
 
-        // Discard rest of first header line
         buf_reader.read_until(b'\n', &mut header)?;
 
         let phred_override = filter.and_then(|cfg| cfg.phred_override);
@@ -243,7 +222,6 @@ pub fn parse_reads_with_quality<P: AsRef<Path>>(
         };
 
         loop {
-            // Line 2: Sequence
             seq_buf.clear();
             if buf_reader.read_until(b'\n', &mut seq_buf)? == 0 {
                 anyhow::bail!("Malformed FASTQ record: unexpected EOF waiting for sequence line");
@@ -252,7 +230,6 @@ pub fn parse_reads_with_quality<P: AsRef<Path>>(
                 seq_buf.pop();
             }
 
-            // Line 3: '+' header
             sep.clear();
             if buf_reader.read_until(b'\n', &mut sep)? == 0 {
                 anyhow::bail!("Malformed FASTQ record: unexpected EOF waiting for '+' separator");
@@ -261,7 +238,6 @@ pub fn parse_reads_with_quality<P: AsRef<Path>>(
                 anyhow::bail!("Malformed FASTQ record: expected '+' separator line");
             }
 
-            // Line 4: Quality string
             qual_buf.clear();
             if buf_reader.read_until(b'\n', &mut qual_buf)? == 0 {
                 anyhow::bail!("Malformed FASTQ record: unexpected EOF waiting for quality scores");
@@ -297,7 +273,6 @@ pub fn parse_reads_with_quality<P: AsRef<Path>>(
                 sequences.push(seq_buf.clone());
             }
 
-            // Read Line 1 (Header) of the next record, skipping blank lines
             let mut found_next = false;
             loop {
                 header.clear();
@@ -330,11 +305,9 @@ pub fn parse_reads_with_quality<P: AsRef<Path>>(
             }
         }
     } else {
-        // FASTA format
         let mut line = Vec::with_capacity(1024);
         let mut current_seq = Vec::with_capacity(1024);
 
-        // Finish reading remainder of initial header line
         buf_reader.read_until(b'\n', &mut line)?;
 
         loop {
@@ -361,7 +334,6 @@ pub fn parse_reads_with_quality<P: AsRef<Path>>(
     Ok(sequences)
 }
 
-/// Parses linked reads with barcode extraction for SPlitteR repeat resolution.
 pub fn parse_linked_reads_from_file<P: AsRef<Path>>(path: P) -> Result<Vec<LinkedReadRecord>> {
     let path = path.as_ref();
     let file = File::open(path).with_context(|| format!("Failed to open file: {:?}", path))?;

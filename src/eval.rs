@@ -1,12 +1,3 @@
-//! Stage 5: Assembly Evaluation & Polishing Module.
-//!
-//! Provides comprehensive QUAST-equivalent assembly evaluation metrics:
-//! - Contig counts and total length across length bins (>=500, >=1k, >=5k, >=10k, >=50k bp)
-//! - Max contig length, GC%, and N-rate (N's per 100 kbp)
-//! - Assembly contiguity metrics: N50, L50, N75, L75, N90, L90
-//! - Reference genome comparison: Genome fraction (%), Duplication ratio, Mismatch & Indel rates
-//! - Integrated standalone base consensus polishing pass
-
 use crate::dna::{canonical_kmer_u64, string_to_kmer};
 use crate::fastq::parse_reads_from_file;
 use crate::graph::Unitig;
@@ -18,69 +9,61 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
-/// Assembly statistics across standardized QUAST-compatible length thresholds.
 #[derive(Default, Clone, Debug)]
 pub struct LengthBinStats {
-    /// Minimum contig length threshold (in base pairs) for this bin.
     pub min_len: usize,
-    /// Number of contigs with length $\ge$ `min_len`.
+
     pub count: usize,
-    /// Total base pairs contained in contigs with length $\ge$ `min_len`.
+
     pub total_bp: usize,
 }
 
-/// Comprehensive assembly evaluation metrics.
 #[derive(Default, Clone, Debug)]
 pub struct AssemblyMetrics {
-    /// Path to the evaluated contigs/scaffolds FASTA file.
     pub contigs_file: String,
-    /// Total number of evaluated contigs passing the minimum length cutoff.
+
     pub total_contigs: usize,
-    /// Cumulative length (in base pairs) of all evaluated contigs.
+
     pub total_length: usize,
-    /// Length (in base pairs) of the largest evaluated contig.
+
     pub max_contig_length: usize,
-    /// Percentage of unambiguous bases (`A`, `C`, `G`, `T`) that are `G` or `C` (0.0 to 100.0).
+
     pub gc_content_pct: f64,
-    /// Total number of ambiguous/gap `N` bases across all evaluated contigs.
+
     pub total_ns: usize,
-    /// Average number of `N` bases per 100 kilobases of assembled sequence.
+
     pub ns_per_100kbp: f64,
 
-    /// Contig length at the 50% cumulative assembly length threshold.
     pub n50: usize,
-    /// Minimum number of contigs covering at least 50% of the total assembly length.
+
     pub l50: usize,
-    /// Contig length at the 75% cumulative assembly length threshold.
+
     pub n75: usize,
-    /// Minimum number of contigs covering at least 75% of the total assembly length.
+
     pub l75: usize,
-    /// Contig length at the 90% cumulative assembly length threshold.
+
     pub n90: usize,
-    /// Minimum number of contigs covering at least 90% of the total assembly length.
+
     pub l90: usize,
 
-    /// Contig counts and cumulative lengths across standardized length thresholds.
     pub bins: Vec<LengthBinStats>,
 
-    /// Optional path to the reference genome FASTA file used for comparison.
     pub reference_file: Option<String>,
-    /// Total length (in base pairs) of the reference genome, if provided.
+
     pub reference_length: Option<usize>,
-    /// Percentage of reference genome canonical $k$-mers covered by the assembly.
+
     pub genome_fraction_pct: Option<f64>,
-    /// Ratio of assembled $k$-mer instances to unique shared reference $k$-mers.
+
     pub duplication_ratio: Option<f64>,
-    /// Estimated single-nucleotide mismatch rate per 100 kilobases against the reference genome.
+
     pub mismatches_per_100kbp: Option<f64>,
-    /// Contig length at 50% cumulative reference genome length threshold, if reference provided.
+
     pub ng50: Option<usize>,
-    /// Minimum number of contigs covering at least 50% of reference length, if reference provided.
+
     pub lg50: Option<usize>,
 }
 
 impl AssemblyMetrics {
-    /// Serializes the assembly evaluation metrics into a formatted JSON string.
     pub fn to_json(&self) -> String {
         let bins_json: Vec<String> = self
             .bins
@@ -156,7 +139,6 @@ impl AssemblyMetrics {
         )
     }
 
-    /// Prints a formatted human-readable evaluation table to standard output.
     pub fn print_summary(&self) {
         println!("============================================================");
         println!("           STAGE 5: ASSEMBLY EVALUATION SUMMARY             ");
@@ -226,7 +208,6 @@ impl AssemblyMetrics {
     }
 }
 
-/// Reads all FASTA sequences from a file (plain or gzip).
 pub fn read_fasta_sequences<P: AsRef<Path>>(path: P) -> Result<Vec<Vec<u8>>> {
     let path = path.as_ref();
     let file = File::open(path).with_context(|| format!("Failed to open file: {:?}", path))?;
@@ -270,7 +251,6 @@ pub fn read_fasta_sequences<P: AsRef<Path>>(path: P) -> Result<Vec<Vec<u8>>> {
     Ok(entries)
 }
 
-/// Computes Nx and Lx metric (e.g. x=50 for N50/L50, x=75 for N75/L75, x=90 for N90/L90).
 pub fn compute_nx(lengths_desc: &[usize], total_length: usize, fraction: f64) -> (usize, usize) {
     if lengths_desc.is_empty() || total_length == 0 {
         return (0, 0);
@@ -286,7 +266,6 @@ pub fn compute_nx(lengths_desc: &[usize], total_length: usize, fraction: f64) ->
     (*lengths_desc.last().unwrap_or(&0), lengths_desc.len())
 }
 
-/// Evaluates assembly contiguity and composition.
 pub fn evaluate_assembly(
     contigs_path: &Path,
     reference_path: Option<&Path>,
@@ -326,7 +305,7 @@ pub fn evaluate_assembly(
         }
     }
 
-    lengths.sort_unstable_by(|a, b| b.cmp(a)); // Descending sort
+    lengths.sort_unstable_by(|a, b| b.cmp(a));
 
     let (n50, l50) = compute_nx(&lengths, total_len, 0.50);
     let (n75, l75) = compute_nx(&lengths, total_len, 0.75);
@@ -379,7 +358,6 @@ pub fn evaluate_assembly(
         lg50: None,
     };
 
-    // Reference comparison if provided
     if let Some(ref_path) = reference_path {
         metrics.reference_file = Some(ref_path.to_string_lossy().to_string());
         let ref_entries = read_fasta_sequences(ref_path)?;
@@ -454,7 +432,6 @@ pub fn evaluate_assembly(
                 metrics.genome_fraction_pct = Some(genome_frac);
                 metrics.duplication_ratio = Some(dup_ratio);
 
-                // Estimate substitution mismatch rate: novel contig k-mers divided by k
                 let novel_contig_kmers =
                     total_contig_kmers.saturating_sub(total_matching_contig_kmers);
                 let est_mismatches = novel_contig_kmers / k;
@@ -475,8 +452,6 @@ pub fn evaluate_assembly(
     Ok(metrics)
 }
 
-/// Standalone polishing pass: takes contigs FASTA + raw/clean reads,
-/// performs consensus base-calling, and writes polished contigs FASTA.
 pub fn polish_assembly_file(
     contigs_in: &Path,
     reads_paths: &[PathBuf],
@@ -561,14 +536,11 @@ mod tests {
 
     #[test]
     fn test_compute_nx() {
-        // Contig lengths: 500, 300, 200 (Total = 1000)
-        // 50% threshold = 500 -> first contig reaches 500 -> N50=500, L50=1
         let lengths = vec![500, 300, 200];
         let (n50, l50) = compute_nx(&lengths, 1000, 0.50);
         assert_eq!(n50, 500);
         assert_eq!(l50, 1);
 
-        // 75% threshold = 750 -> 500 + 300 = 800 >= 750 -> N75=300, L75=2
         let (n75, l75) = compute_nx(&lengths, 1000, 0.75);
         assert_eq!(n75, 300);
         assert_eq!(l75, 2);

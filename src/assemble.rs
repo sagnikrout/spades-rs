@@ -1,5 +1,3 @@
-//! End-to-End De Novo Assembly Pipeline & Assembly QC.
-
 use crate::bloom::TwoTierFilter;
 use crate::dna::Kmer256;
 use crate::fastq::parse_reads_from_file;
@@ -13,85 +11,77 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
 
-/// Assembly quality control statistics.
 #[derive(Debug, Clone, Default)]
 pub struct AssemblyStats {
-    /// Total number of assembled contigs passing the minimum length filter.
     pub total_contigs: usize,
-    /// Cumulative length (in base pairs) of all assembled contigs.
+
     pub total_length: usize,
-    /// Length (in base pairs) of the longest assembled contig.
+
     pub max_contig_length: usize,
-    /// Sequence length at which 50% of the total assembly length is contained in contigs of at least this size.
+
     pub n50: usize,
-    /// Minimum number of contigs whose summed length is at least 50% of the total assembly length.
+
     pub l50: usize,
-    /// Percentage of unambiguous bases (`A`, `C`, `G`, `T`) that are `G` or `C` (0.0 to 100.0).
+
     pub gc_content: f64,
 }
 
-/// Specialized assembly mode selecting graph, filtering, and post-processing heuristics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AssemblyMode {
-    /// Standard single-isolate de novo genome assembly.
     #[default]
     Standard,
-    /// Metagenomic assembly preserving low-abundance species (`metaSPAdes`).
+
     Meta,
-    /// Extrachromosomal plasmid isolation (`plasmidSPAdes`).
+
     Plasmid,
-    /// Transcriptome isoform-preserving assembly (`rnaSPAdes`).
+
     Rna,
-    /// Single-cell MDA coverage spike normalization (`scSPAdes`).
+
     SingleCell,
-    /// Diploid heterozygous allele phasing (`dipSPAdes`).
+
     Diploid,
 }
 
-/// Consensus base polishing mode run after assembly and scaffolding.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PolishMode {
-    /// Skip post-assembly consensus polishing (`--no-polish`).
     Disabled,
-    /// Standard read-alignment consensus polishing.
+
     #[default]
     Standard,
-    /// Mismatch-intolerant diploid-aware consensus polishing (`--careful`).
+
     Careful,
 }
 
-/// Configuration parameters for a single-$k$ de novo assembly run.
 #[derive(Clone, Debug)]
 pub struct AssemblerConfig {
-    /// Odd $k$-mer size ($15 \le k \le 127$) used for de Bruijn graph construction.
     pub k: usize,
-    /// Minimum mean $k$-mer coverage required to retain unitigs during graph simplification.
+
     pub min_coverage: f64,
-    /// Minimum sequence length (in base pairs) required for output contigs and scaffolds.
+
     pub min_contig_len: usize,
-    /// Bit capacity of each tier of the two-tier Bloom filter used to screen singleton $k$-mers.
+
     pub bloom_bits: usize,
-    /// Whether to run BayesHammer-style single-base read error correction before graph construction.
+
     pub error_correct: bool,
-    /// Specialized biological assembly mode.
+
     pub mode: AssemblyMode,
-    /// Optional paths to mate-pair library forward and reverse reads (3-8 kb insert).
+
     pub mate_pairs: Option<(std::path::PathBuf, std::path::PathBuf)>,
-    /// Post-assembly read-alignment consensus polishing mode.
+
     pub polish: PolishMode,
-    /// Indicates that each input FASTQ file contains interleaved forward (`R1`) and reverse (`R2`) mates.
+
     pub interleaved: bool,
-    /// Optional paths to long-read FASTQ/FASTA files (PacBio or Oxford Nanopore) for hybrid repeat resolution.
+
     pub long_reads: Option<Vec<std::path::PathBuf>>,
-    /// Optional paths to barcoded linked-read FASTQ files (10x Genomics or TELL-Seq) for long-range scaffolding.
+
     pub linked_reads: Option<Vec<std::path::PathBuf>>,
-    /// Optional paths to trusted reference or prior assembly FASTA contigs injected into the graph.
+
     pub trusted_contigs: Option<Vec<std::path::PathBuf>>,
-    /// Contigs carried forward from smaller $k$-mer iterations during multi-$k$ assembly.
+
     pub prior_contigs: Option<Vec<Vec<u8>>>,
-    /// Skips paired-end repeat resolution and scaffolding (used on intermediate multi-$k$ steps).
+
     pub skip_repeat_resolution: bool,
-    /// Optional system memory budget and hardware limits.
+
     pub memory_limits: Option<crate::memory::MemoryLimits>,
 }
 
@@ -101,7 +91,7 @@ impl Default for AssemblerConfig {
             k: 31,
             min_coverage: 5.0,
             min_contig_len: 200,
-            bloom_bits: 512 * 1024 * 1024, // 512M bits = 64 MB RAM
+            bloom_bits: 512 * 1024 * 1024,
             error_correct: false,
             mode: AssemblyMode::Standard,
             mate_pairs: None,
@@ -117,23 +107,20 @@ impl Default for AssemblerConfig {
     }
 }
 
-/// Output contigs, scaffolds, extracted plasmids, and summary statistics from an assembly run.
 pub struct AssemblyResult {
-    /// Assembled contigs sorted by descending sequence length.
     pub contigs: Vec<crate::graph::Unitig>,
-    /// Assembled scaffolds bridged across paired-end gaps, sorted by descending sequence length.
+
     pub scaffolds: Vec<crate::graph::Unitig>,
-    /// Extrachromosomal plasmid contigs isolated when `mode == AssemblyMode::Plasmid`.
+
     pub plasmids: Vec<crate::graph::Unitig>,
-    /// Alternative heterozygous haplotigs isolated when `mode == AssemblyMode::Diploid`.
+
     pub haplotigs: Vec<crate::graph::Unitig>,
-    /// Contiguity and composition metrics computed over `contigs`.
+
     pub stats: AssemblyStats,
-    /// Total wall-clock runtime of the assembly pipeline in seconds.
+
     pub elapsed_secs: f64,
 }
 
-/// Assembles contigs directly from 2-bit packed reads without intermediate read vector allocations.
 pub fn run_assembly_with_packed_reads(
     packed: &crate::packed_reads::PackedReads,
     config: &AssemblerConfig,
@@ -152,8 +139,7 @@ pub fn run_assembly_with_packed_reads(
         None
     } else {
         let mut bloom_bits = config.bloom_bits;
-        // For ultra-deep datasets (> ~1 Gbp packed), scale Bloom capacity up to ~12.5% of RAM budget
-        // so singleton sequencing errors do not saturate the two-tier filter.
+
         if packed.data.len() > 256 * 1024 * 1024 {
             if let Some(ref limits) = config.memory_limits {
                 let target_bits = (packed.data.len().saturating_mul(16)).max(bloom_bits);
@@ -236,7 +222,6 @@ pub fn run_assembly_with_packed_reads(
                 }
             }
 
-            // Flush remaining thread buffers
             for (shard_idx, tb) in thread_buffers.iter_mut().enumerate() {
                 if !tb.is_empty() {
                     let mut guard = shards[shard_idx]
@@ -250,7 +235,6 @@ pub fn run_assembly_with_packed_reads(
             Ok(())
         })?;
 
-    // Drop filter immediately
     drop(filter);
     crate::memory::trim_memory();
     if let Some(ref limits) = config.memory_limits {
@@ -259,7 +243,6 @@ pub fn run_assembly_with_packed_reads(
         }
     }
 
-    // Merge non-overlapping shards into global_counts (zero key collisions!)
     let mut global_counts: HashMap<Kmer256, u32> = HashMap::with_capacity(5_000_000);
     for shard in shards {
         let mut map = shard
@@ -268,7 +251,6 @@ pub fn run_assembly_with_packed_reads(
         global_counts.extend(map.drain());
     }
 
-    // Inject trusted contigs and prior contigs for progressive multi-k continuity
     let mut all_priors: Vec<Vec<u8>> = config.prior_contigs.clone().unwrap_or_default();
     if let Some(ref trusted) = config.trusted_contigs {
         for tp in trusted {
@@ -655,7 +637,6 @@ pub fn run_assembly_with_packed_reads(
     })
 }
 
-/// Assembles input FASTQ/FASTA files into contigs.
 pub fn run_assembly<P: AsRef<Path> + Sync>(
     input_files: &[P],
     config: &AssemblerConfig,
@@ -678,7 +659,6 @@ pub fn run_assembly<P: AsRef<Path> + Sync>(
     run_assembly_with_packed_reads(&packed, config)
 }
 
-/// Computes assembly QC metrics: N50, L50, Max length, total bases, GC%.
 pub fn calculate_stats(contigs: &[crate::graph::Unitig]) -> AssemblyStats {
     if contigs.is_empty() {
         return AssemblyStats::default();
@@ -739,7 +719,6 @@ pub fn calculate_stats(contigs: &[crate::graph::Unitig]) -> AssemblyStats {
     }
 }
 
-/// Writes contigs to a FASTA file.
 pub fn write_contigs_fasta<P: AsRef<Path>>(
     contigs: &[crate::graph::Unitig],
     out_path: P,
@@ -767,7 +746,6 @@ pub fn write_contigs_fasta<P: AsRef<Path>>(
     Ok(())
 }
 
-/// Determines the minimum k-mer coverage threshold dynamically using smoothed noise-valley detection.
 fn determine_solid_kmer_cutoff(
     global_counts: &HashMap<Kmer256, u32>,
     min_coverage: f64,
@@ -805,8 +783,6 @@ fn determine_solid_kmer_cutoff(
         }
     }
 
-    // Smooth over 3-bin windows (starting at c >= 3 so hist[1] == 0 never biases c = 2),
-    // and require a genuine solid-spectrum rise rather than a single-kmer blip.
     let min_rise = (sample_covs.len() / 250).max(20);
     let mut valley = 2u32;
     let mut min_smooth = usize::MAX;

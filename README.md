@@ -281,11 +281,11 @@ The repository includes both native Rust tests and a real-world scenario validat
 cargo test --release
 ```
 
-Includes 88 tests covering DNA primitives, 256-bit SIMD k-mers, Two-Tier Bloom filters, graph simplification, 2-bit read packing, N-base handling, Stage 2 QC trimming, Stage 5 QUAST evaluation, dipSPAdes allele phasing, mate-pair scaffolding, and module workflows.
+Includes 91 tests covering DNA primitives, 256-bit SIMD k-mers, Two-Tier Bloom filters, graph simplification, 2-bit read packing, N-base handling, Stage 2 QC trimming, Stage 5 QUAST evaluation, dipSPAdes allele phasing, mate-pair scaffolding, and module workflows.
 
 ### Biological and real-world benchmark performance
 
-Empirical evaluation on an **Intel Core Ultra 9 185H (22 threads, AVX2, 32 GB RAM)** comparing original C++ SPAdes v4.3.0 against `spades-rs` on the flagship *E. coli* MG1655 + Nanopore hybrid dataset:
+Measured benchmark on an **Intel Core Ultra 9 185H (22 threads, AVX2, 32 GB RAM)** comparing original C++ SPAdes v4.3.0 against `spades-rs` on the flagship *E. coli* MG1655 + Nanopore hybrid dataset:
 
 | Metric | Original C++ SPAdes (v4.3.0) | spades-rs (latest) | Delta vs Original |
 | :--- | :--- | :--- | :--- |

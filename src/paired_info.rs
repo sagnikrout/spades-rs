@@ -1,32 +1,23 @@
-//! Paired-End Read Distance Estimator & Graph Mapping Engine (Module 3.1).
-//!
-//! Maps paired-end reads to assembly graph unitigs to estimate library insert size
-//! and construct the paired-end transition matrix for repeat resolution.
-
 use crate::dna::Kmer256;
 use crate::graph::Unitig;
 use hashbrown::HashMap;
 use rayon::prelude::*;
 
-/// A paired-end connection between two unitigs supported by read pairs.
 #[derive(Clone, Debug, Default)]
 pub struct PairedLink {
-    /// Index of the destination unitig connected by paired-end reads.
     pub target_unitig: usize,
-    /// Number of paired-end read pairs supporting the connection from the source unitig to `target_unitig`.
+
     pub support_count: u32,
-    /// Sum of estimated gap distances (in base pairs) across all supporting read pairs.
+
     pub total_distance: f64,
 }
 
-/// Index of paired-end connections between unitigs.
 #[derive(Default, Debug)]
 pub struct PairedInfoIndex {
-    /// Estimated mean outer insert size (in base pairs) of the paired-end sequencing library.
     pub mean_insert_size: f64,
-    /// Estimated standard deviation of the library insert size (in base pairs).
+
     pub insert_size_stdev: f64,
-    /// Adjacency table mapping `source_unitig_id` to its outgoing `target_unitig_id -> PairedLink` map.
+
     pub links: HashMap<usize, HashMap<usize, PairedLink>>,
 }
 
@@ -163,7 +154,7 @@ impl PairedInfoIndex {
                 (median, 50.0)
             }
         } else {
-            (300.0, 50.0) // Default typical Illumina insert size
+            (300.0, 50.0)
         };
 
         Self {
@@ -173,7 +164,6 @@ impl PairedInfoIndex {
         }
     }
 
-    /// Builds paired-end connections from paired reads and unitigs.
     pub fn build(k: usize, unitigs: &[Unitig], reads1: &[Vec<u8>], reads2: &[Vec<u8>]) -> Self {
         let kmer_to_unitig = Self::build_kmer_index(k, unitigs);
         let num_pairs = reads1.len().min(reads2.len());
@@ -206,7 +196,6 @@ impl PairedInfoIndex {
         Self::finalize_from_threads(thread_results)
     }
 
-    /// Builds paired-end connections directly from PackedReads without unpacking vectors.
     pub fn build_from_packed(
         k: usize,
         unitigs: &[Unitig],
@@ -247,7 +236,6 @@ impl PairedInfoIndex {
         Self::finalize_from_threads(thread_results)
     }
 
-    /// Queries paired-end support count between unitig u1 and unitig u2.
     pub fn get_support(&self, u1: usize, u2: usize) -> u32 {
         self.links
             .get(&u1)

@@ -1,9 +1,3 @@
-//! Multi-k-mer Iteration Engine (Module 2.1).
-//!
-//! Emulates SPAdes progressive multi-k stepping (e.g. k=21 -> 33 -> 55).
-//! Resolves repeats progressively using increasing k-mer lengths while preserving
-//! connectivity from smaller k-mers.
-
 use crate::assemble::{
     run_assembly_with_packed_reads, AssemblerConfig, AssemblyMode, AssemblyResult, PolishMode,
 };
@@ -11,33 +5,31 @@ use crate::packed_reads::PackedReads;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
-/// Configuration parameters for progressive multi-$k$-mer de novo assembly.
 pub struct MultiKConfig {
-    /// Ordered sequence of odd $k$-mer sizes (e.g. `[21, 33, 55]`) stepped through progressively.
     pub kmers: Vec<usize>,
-    /// Minimum mean $k$-mer coverage required to retain unitigs during graph simplification.
+
     pub min_coverage: f64,
-    /// Minimum sequence length (in base pairs) required for output contigs and scaffolds.
+
     pub min_contig_len: usize,
-    /// Bit capacity of each tier of the two-tier Bloom filter used to screen singleton $k$-mers.
+
     pub bloom_bits: usize,
-    /// Whether to run BayesHammer-style single-base read error correction before graph construction.
+
     pub error_correct: bool,
-    /// Specialized biological assembly mode.
+
     pub mode: AssemblyMode,
-    /// Optional paths to mate-pair library forward and reverse reads (3-8 kb insert).
+
     pub mate_pairs: Option<(PathBuf, PathBuf)>,
-    /// Consensus base polishing mode on the final $k$-mer step.
+
     pub polish: PolishMode,
-    /// Indicates that each input FASTQ file contains interleaved forward (`R1`) and reverse (`R2`) mates.
+
     pub interleaved: bool,
-    /// Optional paths to long-read FASTQ/FASTA files (PacBio or Oxford Nanopore) for hybrid repeat resolution.
+
     pub long_reads: Option<Vec<PathBuf>>,
-    /// Optional paths to barcoded linked-read FASTQ files (10x Genomics or TELL-Seq) for long-range scaffolding.
+
     pub linked_reads: Option<Vec<PathBuf>>,
-    /// Optional paths to trusted reference or prior assembly FASTA contigs injected into the graph.
+
     pub trusted_contigs: Option<Vec<PathBuf>>,
-    /// Optional system memory budget and hardware limits.
+
     pub memory_limits: Option<crate::memory::MemoryLimits>,
 }
 
@@ -61,7 +53,6 @@ impl Default for MultiKConfig {
     }
 }
 
-/// Runs iterative multi-k assembly across multiple k-mer values using 2-bit packed reads.
 pub fn run_multik_assembly<P: AsRef<Path> + Sync>(
     input_files: &[P],
     config: &MultiKConfig,
@@ -154,7 +145,6 @@ pub fn run_multik_assembly<P: AsRef<Path> + Sync>(
             result.elapsed_secs
         );
 
-        // Save high-confidence intermediate unitigs from earlier steps for potential rescue
         if !is_last_step {
             for u in &result.contigs {
                 if u.sequence.len() >= 300 && u.mean_coverage >= config.min_coverage {
@@ -163,7 +153,6 @@ pub fn run_multik_assembly<P: AsRef<Path> + Sync>(
             }
         }
 
-        // Forward assembled unitigs into next step
         prior_contigs = Some(result.contigs.iter().map(|u| u.sequence.clone()).collect());
         final_result = Some(result);
         crate::memory::trim_memory();
@@ -172,10 +161,7 @@ pub fn run_multik_assembly<P: AsRef<Path> + Sync>(
     let mut result =
         final_result.ok_or_else(|| anyhow::anyhow!("At least one k-mer must be specified"))?;
 
-    // Rescue valid unitigs from lower-k steps that were dropped due to higher-k coverage thinning
     if !intermediate_unitigs.is_empty() {
-        // Use the actual final k for fingerprinting, capped at 32 because string_to_kmer /
-        // canonical_kmer_u64 pack into u64 and only support k ≤ 32.
         let rescue_k = config.kmers.last().copied().unwrap_or(31).min(32);
 
         let mut final_kmers: hashbrown::HashSet<u64> = hashbrown::HashSet::new();

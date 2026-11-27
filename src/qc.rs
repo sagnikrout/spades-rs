@@ -1,14 +1,3 @@
-//! Stage 2: Read QC & Preprocessing Module.
-//!
-//! High-throughput paired-end and single-end FASTQ preprocessor performing:
-//! - Adapter trimming (Illumina Universal, TruSeq, Nextera, or custom adapters)
-//! - Poly-G tail trimming (two-color Illumina NextSeq/NovaSeq artifact)
-//! - Poly-N and 3'/5' low-quality end trimming
-//! - Sliding-window quality filtering (Phred-33 / Phred-64 auto-detected)
-//! - Length and ambiguous base filtering
-//! - Paired-end read synchronization (synchronized output or singleton routing)
-//! - QC summary metrics: Q20%, Q30%, GC%, total bases, read survival rate
-
 use crate::fastq::{detect_phred_offset, PhredEncoding};
 use anyhow::{Context, Result};
 use flate2::read::MultiGzDecoder;
@@ -18,60 +7,53 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
-/// Standard Illumina TruSeq Universal Read 1 (`R1`) 3' adapter sequence.
 pub const ADAPTER_ILLUMINA_TRUSEQ_R1: &[u8] = b"AGATCGGAAGAGCACACGTCTGAACTCCAGTCA";
-/// Standard Illumina TruSeq Universal Read 2 (`R2`) 3' adapter sequence.
+
 pub const ADAPTER_ILLUMINA_TRUSEQ_R2: &[u8] = b"AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT";
-/// Standard Illumina Nextera transposase 3' adapter sequence.
+
 pub const ADAPTER_NEXTERA: &[u8] = b"CTGTCTCTTATACACATCT";
 
-/// A single FASTQ record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FastqRecord {
-    /// FASTQ record identifier line (including the leading `@`, without the trailing newline).
     pub id: Vec<u8>,
-    /// Unpacked ASCII nucleotide sequence (`A`, `C`, `G`, `T`, `N`).
+
     pub seq: Vec<u8>,
-    /// ASCII-encoded Phred quality string of the same length as `seq`.
+
     pub qual: Vec<u8>,
 }
 
 impl FastqRecord {
-    /// Returns the length of the read sequence in base pairs.
     #[inline]
     pub fn len(&self) -> usize {
         self.seq.len()
     }
 
-    /// Returns `true` if the read sequence contains zero bases.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.seq.is_empty()
     }
 }
 
-/// Configuration options for read preprocessing and quality control.
 #[derive(Clone, Debug)]
 pub struct QcConfig {
-    /// Minimum Phred quality score for window trimming (default 15)
     pub min_quality: u8,
-    /// Sliding window size for quality trimming (default 4)
+
     pub window_size: usize,
-    /// Minimum read length after trimming to keep (default 30 bp)
+
     pub min_length: usize,
-    /// Maximum number of uncalled 'N' bases allowed (default 3)
+
     pub max_ns: usize,
-    /// Minimum length of trailing poly-G run to trim (e.g. 5). Set to 0 to disable.
+
     pub trim_poly_g: usize,
-    /// Minimum overlap length to detect and trim an adapter at read 3' end (default 10)
+
     pub min_adapter_overlap: usize,
-    /// Custom adapter sequences to trim from forward/R1 reads
+
     pub adapters_r1: Vec<Vec<u8>>,
-    /// Custom adapter sequences to trim from reverse/R2 reads
+
     pub adapters_r2: Vec<Vec<u8>>,
-    /// Manual override for Phred encoding format (None = auto-detect)
+
     pub phred_override: Option<PhredEncoding>,
-    /// Number of worker threads (None = Rayon default)
+
     pub threads: Option<usize>,
 }
 
@@ -98,50 +80,44 @@ impl Default for QcConfig {
     }
 }
 
-/// Statistics collected before and after quality control filtering.
 #[derive(Default, Clone, Debug)]
 pub struct QcReport {
-    /// Total number of raw input reads inspected before filtering.
     pub raw_reads: usize,
-    /// Total number of raw input bases inspected before filtering.
+
     pub raw_bases: usize,
-    /// Number of raw input bases with Phred quality score $\ge 20$ (99% base call accuracy).
+
     pub raw_q20_bases: usize,
-    /// Number of raw input bases with Phred quality score $\ge 30$ (99.9% base call accuracy).
+
     pub raw_q30_bases: usize,
-    /// Number of raw input `G` or `C` bases.
+
     pub raw_gc_bases: usize,
 
-    /// Total number of reads surviving all quality, length, and ambiguity filters.
     pub clean_reads: usize,
-    /// Total number of bases in surviving clean reads after trimming.
+
     pub clean_bases: usize,
-    /// Number of surviving clean bases with Phred quality score $\ge 20$.
+
     pub clean_q20_bases: usize,
-    /// Number of surviving clean bases with Phred quality score $\ge 30$.
+
     pub clean_q30_bases: usize,
-    /// Number of `G` or `C` bases in surviving clean reads.
+
     pub clean_gc_bases: usize,
 
-    /// Number of reads from which a 3' adapter sequence was trimmed.
     pub adapter_trimmed_reads: usize,
-    /// Number of reads from which a trailing poly-G artifact tail was trimmed.
+
     pub poly_g_trimmed_reads: usize,
-    /// Number of reads shortened by 5'/3' or sliding-window quality trimming.
+
     pub quality_trimmed_reads: usize,
-    /// Number of reads discarded because their post-trimming length fell below `min_length`.
+
     pub dropped_too_short: usize,
-    /// Number of reads discarded because their ambiguous `N` count exceeded `max_ns`.
+
     pub dropped_too_many_ns: usize,
-    /// Number of reads discarded due to low mean quality.
+
     pub dropped_low_quality: usize,
 
-    /// Human-readable label of the detected or overridden Phred encoding (`"Phred+33"` or `"Phred+64"`).
     pub detected_phred: String,
 }
 
 impl QcReport {
-    /// Returns the percentage of raw input bases with Phred quality $\ge 20$.
     pub fn raw_q20_pct(&self) -> f64 {
         if self.raw_bases == 0 {
             0.0
@@ -150,7 +126,6 @@ impl QcReport {
         }
     }
 
-    /// Returns the percentage of raw input bases with Phred quality $\ge 30$.
     pub fn raw_q30_pct(&self) -> f64 {
         if self.raw_bases == 0 {
             0.0
@@ -159,7 +134,6 @@ impl QcReport {
         }
     }
 
-    /// Returns the GC content percentage of the raw input reads.
     pub fn raw_gc_pct(&self) -> f64 {
         if self.raw_bases == 0 {
             0.0
@@ -168,7 +142,6 @@ impl QcReport {
         }
     }
 
-    /// Returns the percentage of clean surviving bases with Phred quality $\ge 20$.
     pub fn clean_q20_pct(&self) -> f64 {
         if self.clean_bases == 0 {
             0.0
@@ -177,7 +150,6 @@ impl QcReport {
         }
     }
 
-    /// Returns the percentage of clean surviving bases with Phred quality $\ge 30$.
     pub fn clean_q30_pct(&self) -> f64 {
         if self.clean_bases == 0 {
             0.0
@@ -186,7 +158,6 @@ impl QcReport {
         }
     }
 
-    /// Returns the GC content percentage of the clean surviving reads.
     pub fn clean_gc_pct(&self) -> f64 {
         if self.clean_bases == 0 {
             0.0
@@ -195,7 +166,6 @@ impl QcReport {
         }
     }
 
-    /// Returns the percentage of raw input reads that survived all QC filters.
     pub fn survival_rate_pct(&self) -> f64 {
         if self.raw_reads == 0 {
             0.0
@@ -204,7 +174,6 @@ impl QcReport {
         }
     }
 
-    /// Serializes the quality control report into a formatted JSON string.
     pub fn to_json(&self) -> String {
         format!(
             "{{\n  \
@@ -254,7 +223,6 @@ impl QcReport {
         )
     }
 
-    /// Prints a formatted human-readable QC summary table to standard output.
     pub fn print_summary(&self) {
         println!("============================================================");
         println!("           STAGE 2: READ PREPROCESSING & QC SUMMARY         ");
@@ -313,7 +281,6 @@ impl QcReport {
     }
 }
 
-/// Trims leading and trailing ambiguous 'N' / 'n' bases and their qualities.
 pub fn trim_poly_n(record: &mut FastqRecord) {
     let mut start = 0;
     while start < record.seq.len() && (record.seq[start] == b'N' || record.seq[start] == b'n') {
@@ -335,7 +302,6 @@ pub fn trim_poly_n(record: &mut FastqRecord) {
     }
 }
 
-/// Trims trailing poly-G runs (NextSeq/NovaSeq two-color artifact) if run length >= min_g_len.
 pub fn trim_poly_g(record: &mut FastqRecord, min_g_len: usize) -> bool {
     if min_g_len == 0 || record.seq.len() < min_g_len {
         return false;
@@ -360,8 +326,6 @@ pub fn trim_poly_g(record: &mut FastqRecord, min_g_len: usize) -> bool {
     }
 }
 
-/// Trims adapter sequences from the 3' end of the read.
-/// Returns true if an adapter was detected and trimmed.
 pub fn trim_adapters(record: &mut FastqRecord, adapters: &[Vec<u8>], min_overlap: usize) -> bool {
     if min_overlap == 0 || record.seq.len() < min_overlap || adapters.is_empty() {
         return false;
@@ -376,7 +340,6 @@ pub fn trim_adapters(record: &mut FastqRecord, adapters: &[Vec<u8>], min_overlap
             continue;
         }
 
-        // 1. Partial adapter at 3' end (overlap of read suffix with adapter prefix)
         let min_start = r_len.saturating_sub(ad_len);
         let max_start = r_len.saturating_sub(min_overlap);
 
@@ -405,7 +368,6 @@ pub fn trim_adapters(record: &mut FastqRecord, adapters: &[Vec<u8>], min_overlap
             }
         }
 
-        // 2. Full adapter embedded in read (read length >= ad_len)
         if r_len >= ad_len {
             let max_full_start = r_len - ad_len;
             let max_allowed = (ad_len / 10).max(1);
@@ -446,8 +408,6 @@ pub fn trim_adapters(record: &mut FastqRecord, adapters: &[Vec<u8>], min_overlap
     false
 }
 
-/// Performs sliding-window quality trimming from the 3' end toward the 5' end.
-/// If the average quality in a window drops below min_qual, clips the read.
 pub fn sliding_window_trim(
     record: &mut FastqRecord,
     window_size: usize,
@@ -467,12 +427,10 @@ pub fn sliding_window_trim(
     let target_sum = (min_qual as usize) * window_size;
     let mut end = len;
 
-    // 1. Trim trailing individual bases below min_qual
     while end > 0 && scores[end - 1] < min_qual {
         end -= 1;
     }
 
-    // 2. Sliding window check from right to left
     while end >= window_size {
         let win_sum: usize = scores[end - window_size..end]
             .iter()
@@ -497,7 +455,6 @@ pub fn sliding_window_trim(
     }
 }
 
-/// Evaluates if a processed record passes length and quality thresholds.
 pub fn passes_filter(
     record: &FastqRecord,
     cfg: &QcConfig,
@@ -531,7 +488,6 @@ pub fn passes_filter(
     Ok(())
 }
 
-/// Reads all FastqRecord entries from a file (FASTQ / FASTQ.GZ).
 pub fn read_fastq_records<P: AsRef<Path>>(path: P) -> Result<(Vec<FastqRecord>, PhredEncoding)> {
     let path = path.as_ref();
     let file = File::open(path).with_context(|| format!("Failed to open file: {:?}", path))?;
@@ -612,7 +568,6 @@ pub fn read_fastq_records<P: AsRef<Path>>(path: P) -> Result<(Vec<FastqRecord>, 
     Ok((records, encoding))
 }
 
-/// Opens a FASTQ writer that automatically gzips if path ends with `.gz`.
 pub fn open_fastq_writer<P: AsRef<Path>>(path: P) -> Result<Box<dyn Write>> {
     let path = path.as_ref();
     if let Some(parent) = path.parent() {
@@ -633,7 +588,6 @@ pub fn open_fastq_writer<P: AsRef<Path>>(path: P) -> Result<Box<dyn Write>> {
     }
 }
 
-/// Writes a single FASTQ record to the output writer.
 #[inline]
 pub fn write_fastq_record<W: Write>(writer: &mut W, rec: &FastqRecord) -> Result<()> {
     writer.write_all(&rec.id)?;
@@ -645,7 +599,6 @@ pub fn write_fastq_record<W: Write>(writer: &mut W, rec: &FastqRecord) -> Result
     Ok(())
 }
 
-/// Runs Stage 2 preprocessing on paired-end reads.
 pub fn process_paired_reads(
     r1_path: &Path,
     r2_path: &Path,
@@ -687,7 +640,6 @@ pub fn process_paired_reads(
         ..Default::default()
     };
 
-    // Calculate raw statistics
     for rec in &reads1 {
         accumulate_stats(
             &mut report.raw_reads,
@@ -729,16 +681,13 @@ pub fn process_paired_reads(
         None => None,
     };
 
-    // Process records
     for i in 0..reads1.len() {
         let rec1 = &mut reads1[i];
         let rec2 = &mut reads2[i];
 
-        // 1. Poly-N trimming
         trim_poly_n(rec1);
         trim_poly_n(rec2);
 
-        // 2. Poly-G trimming
         if trim_poly_g(rec1, cfg.trim_poly_g) {
             report.poly_g_trimmed_reads += 1;
         }
@@ -746,7 +695,6 @@ pub fn process_paired_reads(
             report.poly_g_trimmed_reads += 1;
         }
 
-        // 3. Adapter trimming
         if trim_adapters(rec1, &cfg.adapters_r1, cfg.min_adapter_overlap) {
             report.adapter_trimmed_reads += 1;
         }
@@ -754,7 +702,6 @@ pub fn process_paired_reads(
             report.adapter_trimmed_reads += 1;
         }
 
-        // 4. Sliding-window quality trimming
         if sliding_window_trim(rec1, cfg.window_size, cfg.min_quality, offset1) {
             report.quality_trimmed_reads += 1;
         }
@@ -762,7 +709,6 @@ pub fn process_paired_reads(
             report.quality_trimmed_reads += 1;
         }
 
-        // 5. Check filters
         let res1 = passes_filter(rec1, cfg, offset1);
         let res2 = passes_filter(rec2, cfg, offset2);
 
@@ -803,7 +749,7 @@ pub fn process_paired_reads(
                         offset1,
                     );
                 } else {
-                    report.dropped_too_short += 1; // R1 dropped because mate failed
+                    report.dropped_too_short += 1;
                 }
             }
             (Err(reason1), Ok(())) => {
@@ -820,7 +766,7 @@ pub fn process_paired_reads(
                         offset2,
                     );
                 } else {
-                    report.dropped_too_short += 1; // R2 dropped because mate failed
+                    report.dropped_too_short += 1;
                 }
             }
             (Err(r1), Err(r2)) => {
@@ -839,7 +785,6 @@ pub fn process_paired_reads(
     Ok(report)
 }
 
-/// Runs Stage 2 preprocessing on single-end reads.
 pub fn process_single_reads(
     input_path: &Path,
     output_path: &Path,
@@ -992,10 +937,10 @@ mod tests {
         let mut rec = FastqRecord {
             id: b"@read1".to_vec(),
             seq: b"ACGTACGTACGT".to_vec(),
-            // First 8 high qual (score 40, 'I'=73), last 4 low qual (score 2, '$'=35)
+
             qual: b"IIIIIIII$$$$".to_vec(),
         };
-        // phred offset 33. Window 4, min qual 15
+
         assert!(sliding_window_trim(&mut rec, 4, 15, 33));
         assert_eq!(rec.seq, b"ACGTACGT");
     }

@@ -1,15 +1,9 @@
-//! ExSPAnder (Exact SPath Assembler) Repeat Resolution Engine (Module 3.2).
-//!
-//! Resolves repetitive graph knots using paired-end read distance constraints.
-
 use crate::graph::Unitig;
 use crate::paired_info::PairedInfoIndex;
 
-/// Paired-end path extension engine that resolves repetitive branches in the assembly graph.
 pub struct ExSPAnder {
-    /// Minimum number of paired-end read links required to support a candidate successor unitig.
     pub min_support: u32,
-    /// Minimum ratio between the best and second-best candidate scores required to extend a path unambiguously.
+
     pub confidence_ratio: f64,
 }
 
@@ -23,7 +17,6 @@ impl Default for ExSPAnder {
 }
 
 impl ExSPAnder {
-    /// Resolves repeat tangles in the unitig set using paired-end read linkages.
     pub fn resolve_repeats(
         &self,
         k: usize,
@@ -37,9 +30,6 @@ impl ExSPAnder {
 
         let n = unitigs.len();
 
-        // 1. Build fast prefix index for candidate successors in both orientations:
-        // A successor j can match suffix_i either in forward orientation (prefix_j)
-        // or reverse-complement orientation (rc(suffix_j))
         let mut prefix_map: hashbrown::HashMap<Vec<u8>, Vec<(usize, bool)>> =
             hashbrown::HashMap::with_capacity(n * 2);
 
@@ -47,16 +37,14 @@ impl ExSPAnder {
             if u_j.sequence.len() < k1 {
                 continue;
             }
-            // Forward orientation: prefix_j
+
             let p_fwd = u_j.sequence[..k1].to_vec();
             prefix_map.entry(p_fwd).or_default().push((j, false));
 
-            // Reverse complement orientation: rc(suffix_j)
             let p_rc = crate::dna::revcomp_bytes(&u_j.sequence[u_j.sequence.len() - k1..]);
             prefix_map.entry(p_rc).or_default().push((j, true));
         }
 
-        // 2. Maps unitig_i -> list of candidate successors (unitig_j, is_rc)
         let mut adj: Vec<Vec<(usize, bool)>> = vec![Vec::new(); n];
 
         for i in 0..n {
@@ -74,7 +62,6 @@ impl ExSPAnder {
             }
         }
 
-        // If no branches exist, no repeat resolution is needed
         let has_branches = adj.iter().any(|succs| succs.len() > 1);
         if !has_branches {
             return unitigs;
@@ -82,11 +69,9 @@ impl ExSPAnder {
 
         println!("  [ExSPAnder] Resolving bidirected repeat junctions with paired-end support...");
 
-        // Resolve branches using paired-end linkages
         let mut resolved_adj: Vec<Option<(usize, bool)>> = vec![None; n];
         let mut resolved_branches = 0usize;
 
-        // Build full graph in-degree table from graph topology
         let mut graph_in_degree = vec![0usize; n];
         for succs in &adj {
             for &(target, _) in succs {
@@ -100,8 +85,6 @@ impl ExSPAnder {
                 if graph_in_degree[target] == 1 {
                     resolved_adj[i] = Some((target, is_rc));
                 } else {
-                    // Target is a merge knot with multiple incoming paths in the graph.
-                    // Require paired-end support to claim the repeat junction.
                     let support = paired_info.get_support(i, target);
                     if support >= self.min_support {
                         resolved_adj[i] = Some((target, is_rc));
@@ -109,7 +92,6 @@ impl ExSPAnder {
                     }
                 }
             } else if adj[i].len() > 1 {
-                // Repeat knot! Evaluate paired-end support for each candidate
                 let mut best_target = None;
                 let mut best_is_rc = false;
                 let mut best_support = 0u32;
@@ -127,7 +109,6 @@ impl ExSPAnder {
                     }
                 }
 
-                // Check ExSPAnder confidence criterion
                 if best_support >= self.min_support {
                     let ratio = if second_best_support > 0 {
                         best_support as f64 / second_best_support as f64
@@ -150,8 +131,6 @@ impl ExSPAnder {
             );
         }
 
-        // Disambiguate incoming repeat collisions:
-        // If multiple unitigs point to the same target, evaluate paired-end support
         let mut in_candidates: Vec<Vec<(usize, bool)>> = vec![Vec::new(); n];
         for (i, &adj) in resolved_adj.iter().enumerate() {
             if let Some((next_node, is_rc)) = adj {
@@ -193,9 +172,6 @@ impl ExSPAnder {
             }
         }
 
-        // If a target node is entered in reverse-complement orientation (via rc(suffix(target))),
-        // its physical 3' suffix port is already consumed as an incoming port and cannot also
-        // serve as a forward outgoing suffix transition in resolved_adj[target].
         let rc_targets: hashbrown::HashSet<usize> = resolved_adj
             .iter()
             .filter_map(|&adj| match adj {
@@ -208,7 +184,6 @@ impl ExSPAnder {
             resolved_adj[t] = None;
         }
 
-        // Compute final in-degrees to identify true path sources
         let mut final_in_degree = vec![0usize; n];
         for &adj in &resolved_adj {
             if let Some((next_node, _)) = adj {
@@ -216,7 +191,6 @@ impl ExSPAnder {
             }
         }
 
-        // Traverse resolved paths from true source nodes (in-degree == 0) first
         let mut start_order: Vec<usize> = (0..n).collect();
         start_order.sort_unstable_by_key(|&idx| final_in_degree[idx]);
 
@@ -235,19 +209,16 @@ impl ExSPAnder {
 
             while let Some((next_node, is_rc)) = resolved_adj[curr] {
                 if visited[next_node] {
-                    break; // Prevent cycles
+                    break;
                 }
                 visited[next_node] = true;
                 path.push((next_node, is_rc));
                 if is_rc {
-                    // resolved_adj only indexes outgoing transitions from the forward 3' suffix;
-                    // entering next_node in RC leaves the path at rc(prefix(next_node)).
                     break;
                 }
                 curr = next_node;
             }
 
-            // Assemble path sequence
             let mut seq = unitigs[path[0].0].sequence.clone();
             let mut total_cov =
                 unitigs[path[0].0].mean_coverage * unitigs[path[0].0].sequence.len() as f64;
@@ -280,7 +251,6 @@ impl ExSPAnder {
             new_id += 1;
         }
 
-        // Sort descending by length and synchronize IDs
         extended_contigs.sort_by_key(|a| std::cmp::Reverse(a.sequence.len()));
         for (idx, u) in extended_contigs.iter_mut().enumerate() {
             u.id = idx;

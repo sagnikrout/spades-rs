@@ -1,25 +1,18 @@
-//! Graph Simplification & Biological Artifact Cleaning Engine.
-//!
-//! Implements relative coverage tip clipping, bubble popping, and bidirected unitig path stitching.
-
 use crate::graph::Unitig;
 
-/// Topological graph simplifier that clips dead-end tips, pops error bubbles, and stitches linear unitig paths.
 pub struct Simplifier {
-    /// $k$-mer size of the compacted de Bruijn graph (adjacent unitigs overlap by $k - 1$ bases).
     pub k: usize,
-    /// Minimum mean coverage threshold used as the baseline for tip clipping and low-coverage pruning.
+
     pub min_coverage: f64,
-    /// Minimum sequence length (in base pairs) required for isolated unitigs after simplification.
+
     pub min_length: usize,
-    /// Preserves alternative splicing bubbles and low-expression transcript tips when enabled (`rnaSPAdes` mode).
+
     pub is_rna: bool,
-    /// Preserves uneven low-abundance metagenomic / single-cell unitigs (`metaSPAdes` / `scSPAdes`).
+
     pub preserve_low_abundance: bool,
 }
 
 impl Simplifier {
-    /// Creates a new [`Simplifier`] for a graph with the given $k$-mer size, coverage cutoff, and minimum contig length.
     pub fn new(k: usize, min_coverage: f64, min_length: usize) -> Self {
         Self {
             k,
@@ -30,8 +23,6 @@ impl Simplifier {
         }
     }
 
-    /// Computes a length-weighted median coverage over long unitigs so short error tips
-    /// cannot skew the global coverage estimate downward.
     fn weighted_median_coverage(&self, unitigs: &[Unitig]) -> f64 {
         let long_cutoff = (3 * self.k).max(self.min_length);
         let mut samples: Vec<(f64, usize)> = unitigs
@@ -64,7 +55,6 @@ impl Simplifier {
         self.min_coverage
     }
 
-    /// Prunes dead-end tips, pops error bubbles, and stitches non-branching unitigs iteratively.
     pub fn simplify(&self, mut unitigs: Vec<Unitig>) -> Vec<Unitig> {
         if unitigs.is_empty() {
             return unitigs;
@@ -78,7 +68,6 @@ impl Simplifier {
             (median_cov * 0.15).max(self.min_coverage)
         };
 
-        // Iterative simplification loop: alternate tip clipping, bubble popping, and path stitching
         let mut iteration = 0;
         let max_iterations = 8;
 
@@ -86,27 +75,22 @@ impl Simplifier {
             iteration += 1;
             let count_before = unitigs.len();
 
-            // Step A: Clip short low-coverage tips and absolute noise
             unitigs = self.clip_tips(unitigs, dynamic_tip_threshold);
 
-            // Step B: Pop parallel sequencing error bubbles (Bulge Remover)
             unitigs = self.pop_bubbles(unitigs);
 
-            // Step C: Stitch unambiguous unitig paths (in-degree == 1 and out-degree == 1)
             unitigs = self.stitch_unitigs(unitigs);
 
             if unitigs.len() == count_before {
-                break; // Converged to fixed point
+                break;
             }
         }
 
-        // Final filter by minimum length requirement
         let mut final_contigs: Vec<Unitig> = unitigs
             .into_iter()
             .filter(|u| u.sequence.len() >= self.min_length)
             .collect();
 
-        // Sort by length descending and synchronize unitig IDs with slice indices
         final_contigs.sort_by_key(|a| std::cmp::Reverse(a.sequence.len()));
         for (idx, u) in final_contigs.iter_mut().enumerate() {
             u.id = idx;
@@ -115,8 +99,6 @@ impl Simplifier {
         final_contigs
     }
 
-    /// Filters dead-end tips and short low-coverage error branches with length-awareness.
-    /// Structural tip clipping uses `2 * k` (while `self.min_length` is enforced at final output).
     pub fn clip_tips(&self, unitigs: Vec<Unitig>, dynamic_tip_threshold: f64) -> Vec<Unitig> {
         let tip_max_len = 2 * self.k;
         unitigs
@@ -125,14 +107,12 @@ impl Simplifier {
             .collect()
     }
 
-    /// Identifies and removes parallel bubble paths (bulges) between common junctions.
     pub fn pop_bubbles(&self, unitigs: Vec<Unitig>) -> Vec<Unitig> {
         let k1 = self.k.saturating_sub(1);
         if k1 == 0 || unitigs.len() <= 1 {
             return unitigs;
         }
 
-        // Map canonical endpoint pair (start_(k-1), end_(k-1)) -> list of unitig indices
         let mut bubble_groups: hashbrown::HashMap<(Vec<u8>, Vec<u8>), Vec<usize>> =
             hashbrown::HashMap::new();
 
@@ -160,7 +140,6 @@ impl Simplifier {
                 continue;
             }
 
-            // Find member with highest coverage (tie-break with length)
             let mut best_idx = members[0];
             let mut best_cov = unitigs[best_idx].mean_coverage;
             let mut best_len = unitigs[best_idx].sequence.len();
@@ -175,7 +154,6 @@ impl Simplifier {
                 }
             }
 
-            // Pop inferior members if they meet bubble criteria
             for &idx in &members {
                 if idx == best_idx {
                     continue;
@@ -183,16 +161,13 @@ impl Simplifier {
                 let len = unitigs[idx].sequence.len();
                 let len_diff = (len as isize - best_len as isize).unsigned_abs();
 
-                // If in RNA mode, preserve alternative splicing isoforms
                 if self.is_rna {
-                    // Only pop if it is clearly an error bubble: 1-bp mismatch or identical length with low coverage
                     if unitigs[idx].mean_coverage < 1.5 && len_diff <= 1 {
                         to_remove.insert(idx);
                     }
                     continue;
                 }
 
-                // Bubble criteria: length difference within 2*k or coverage ratio >= 2.0
                 if len_diff <= 2 * self.k || (best_cov / unitigs[idx].mean_coverage.max(0.1)) >= 2.0
                 {
                     to_remove.insert(idx);
@@ -212,7 +187,6 @@ impl Simplifier {
             .collect()
     }
 
-    /// Stitches adjacent unitigs whose ends share exact (k-1)-mer overlaps with in-degree == 1 and out-degree == 1.
     pub fn stitch_unitigs(&self, mut unitigs: Vec<Unitig>) -> Vec<Unitig> {
         let k1 = self.k.saturating_sub(1);
         if k1 == 0 || unitigs.len() <= 1 {
@@ -220,7 +194,7 @@ impl Simplifier {
         }
 
         let mut changed = true;
-        let max_rounds = 32; // Early-exits on convergence when merge_pairs is empty
+        let max_rounds = 32;
         let mut round = 0;
 
         while changed && round < max_rounds {
@@ -228,7 +202,6 @@ impl Simplifier {
             round += 1;
             let n = unitigs.len();
 
-            // Build index of prefixes and suffixes for degree checking
             let mut prefix_map: hashbrown::HashMap<Vec<u8>, Vec<(usize, bool)>> =
                 hashbrown::HashMap::with_capacity(n * 2);
             let mut suffix_map: hashbrown::HashMap<Vec<u8>, Vec<(usize, bool)>> =
@@ -244,16 +217,13 @@ impl Simplifier {
                 let rc_prefix = crate::dna::revcomp_bytes(&prefix);
                 let rc_suffix = crate::dna::revcomp_bytes(&suffix);
 
-                // Forward orientations
                 prefix_map.entry(prefix).or_default().push((i, false));
                 suffix_map.entry(suffix).or_default().push((i, false));
 
-                // RC orientations
                 prefix_map.entry(rc_suffix).or_default().push((i, true));
                 suffix_map.entry(rc_prefix).or_default().push((i, true));
             }
 
-            // Find all disjoint unambiguous pairs (i -> j) in a single pass
             let mut merge_pairs: Vec<(usize, bool, usize, bool)> = Vec::new();
             let mut used_as_source: hashbrown::HashSet<usize> = hashbrown::HashSet::new();
             let mut used_as_target: hashbrown::HashSet<usize> = hashbrown::HashSet::new();
@@ -277,7 +247,6 @@ impl Simplifier {
                     };
 
                     if let Some(matches) = prefix_map.get(&out_kmer) {
-                        // If i has a circular loop back to its own start, do not merge out of the cycle
                         if matches.contains(&(i, is_rc_i)) {
                             continue;
                         }
@@ -290,7 +259,6 @@ impl Simplifier {
                                 continue;
                             }
 
-                            // Degree check: ensure j's incoming endpoint also has exactly 1 predecessor (i)
                             let j_prefix = if !is_rc_j {
                                 unitigs[j].sequence[..k1].to_vec()
                             } else {
@@ -300,7 +268,6 @@ impl Simplifier {
                             };
 
                             if let Some(in_matches) = suffix_map.get(&j_prefix) {
-                                // If j has a circular loop back to itself, do not merge into it
                                 if in_matches.contains(&(j, is_rc_j)) {
                                     continue;
                                 }
@@ -325,7 +292,6 @@ impl Simplifier {
                 break;
             }
 
-            // Execute all disjoint merges
             let mut consumed: hashbrown::HashSet<usize> =
                 hashbrown::HashSet::with_capacity(merge_pairs.len());
             for (i, is_rc_i, j, is_rc_j) in merge_pairs {
@@ -358,7 +324,6 @@ impl Simplifier {
                 changed = true;
             }
 
-            // O(N) filter out consumed unitigs (eliminates O(N^2) Vec::remove)
             unitigs = unitigs
                 .into_iter()
                 .enumerate()

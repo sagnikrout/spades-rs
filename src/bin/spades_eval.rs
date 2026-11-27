@@ -1,5 +1,3 @@
-//! Standalone CLI binary (`spades-eval`) for QUAST-style assembly evaluation and consensus polishing.
-
 use clap::Parser;
 use spades_rs::cli::{run_eval_on_target, EvalArgs, PolishTuningArgs};
 use spades_rs::eval::polish_assembly_file;
@@ -16,15 +14,12 @@ struct Cli {
     #[command(flatten)]
     eval: EvalArgs,
 
-    /// Enable read-based consensus base polishing before evaluation
     #[arg(long, requires = "reads")]
     polish: bool,
 
-    /// Read files for polishing (comma-separated or multiple flags)
     #[arg(long = "reads", value_delimiter = ',', num_args = 1.., requires = "polish")]
     reads: Option<Vec<PathBuf>>,
 
-    /// Output path for polished contigs FASTA (used when --polish is set)
     #[arg(short = 'o', long = "output", value_name = "FILE", requires = "polish")]
     output: Option<PathBuf>,
 

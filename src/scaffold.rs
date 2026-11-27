@@ -1,8 +1,3 @@
-//! Late Gap Closer & Scaffolder (Module 4.1).
-//!
-//! Orders and orients contigs into scaffolds across unresolved gaps using
-//! paired-end insert distance estimates, inserting estimated 'N' runs.
-
 use crate::graph::Unitig;
 use crate::paired_info::PairedInfoIndex;
 use anyhow::Result;
@@ -13,11 +8,9 @@ use std::path::Path;
 use crate::dna::{revcomp_bytes, string_to_kmer};
 use hashbrown::HashMap;
 
-/// Bounded local de Bruijn graph gap closer for bridging contig ends.
 pub struct LocalGapCloser {
-    /// $k$-mer size ($k \le 32$) used to build the local micro-assembly graph across a scaffold gap.
     pub k: usize,
-    /// Maximum number of bases to walk when attempting to bridge two contig ends.
+
     pub max_gap_len: usize,
 }
 
@@ -31,15 +24,12 @@ impl Default for LocalGapCloser {
 }
 
 impl LocalGapCloser {
-    /// Attempts to close the gap between left_seq and right_seq.
-    /// Returns Some(joined_sequence) if closed, or None if unclosed.
     pub fn close_gap(
         &self,
         left_seq: &[u8],
         right_seq: &[u8],
         candidate_reads: &[&[u8]],
     ) -> Option<Vec<u8>> {
-        // 1. Check direct prefix/suffix overlap: require at least k - 1 bp overlap
         let min_ov = (self.k.saturating_sub(1)).max(1);
         let max_ov = self.k.max(31).min(left_seq.len()).min(right_seq.len());
         if max_ov >= min_ov {
@@ -65,7 +55,6 @@ impl LocalGapCloser {
         let rc_start = crate::dna::revcomp_kmer_u64(start_kmer, k);
         let rc_end = crate::dna::revcomp_kmer_u64(end_kmer, k);
 
-        // 2. Build local directed k-mer count table from oriented candidate reads
         let mut kmer_counts: HashMap<u64, u32> = HashMap::with_capacity(candidate_reads.len() * 50);
         for read in candidate_reads {
             if read.len() < k {
@@ -152,11 +141,11 @@ impl LocalGapCloser {
             let (best_nxt, best_cnt, best_byte) = candidates[0];
 
             if candidates.len() > 1 && candidates[1].1 * 2 > best_cnt {
-                break; // Ambiguous branch
+                break;
             }
 
             if visited.contains(&best_nxt) {
-                break; // Cycle
+                break;
             }
 
             visited.insert(best_nxt);
@@ -168,11 +157,9 @@ impl LocalGapCloser {
     }
 }
 
-/// Paired-end scaffolder that orders contigs across gaps and attempts local gap closure.
 pub struct Scaffolder {
-    /// Minimum number of paired-end read links required to join two contigs into a scaffold.
     pub min_links: u32,
-    /// Fallback number of `N` bases inserted when an estimated gap distance is non-positive and local closure fails.
+
     pub default_gap_len: usize,
 }
 
@@ -186,7 +173,6 @@ impl Default for Scaffolder {
 }
 
 impl Scaffolder {
-    /// Connects contigs into scaffolds across unresolved gaps, attempting local gap closure.
     pub fn build_scaffolds(
         &self,
         contigs: &[Unitig],
@@ -195,7 +181,6 @@ impl Scaffolder {
         self.build_scaffolds_with_reads(contigs, paired_info, None)
     }
 
-    /// Connects contigs into scaffolds across unresolved gaps, using `packed` reads for local gap closure.
     pub fn build_scaffolds_with_reads(
         &self,
         contigs: &[Unitig],
@@ -216,8 +201,6 @@ impl Scaffolder {
         let mut scaffold_id = 0;
         let gap_closer = LocalGapCloser::default();
 
-        // Decode a bounded pool of candidate reads and pre-index by canonical k-mer
-        // so each scaffold gap only builds a local graph over matching reads.
         let mut decoded_pool: Vec<Vec<u8>> = Vec::new();
         let mut read_kmer_index: HashMap<u64, Vec<usize>> = HashMap::new();
         let index_k = gap_closer.k;
@@ -259,7 +242,6 @@ impl Scaffolder {
             visited[i] = true;
             let mut curr = i;
 
-            // Greedily find best forward link
             while let Some((next_idx, support)) =
                 Self::find_best_forward_link(curr, &visited, paired_info)
             {
@@ -297,7 +279,6 @@ impl Scaffolder {
                 {
                     current_seq = merged;
                 } else {
-                    // Insert gap
                     current_seq.extend(std::iter::repeat_n(b'N', self.default_gap_len));
                     current_seq.extend_from_slice(next_seq);
                 }
@@ -349,16 +330,13 @@ impl Scaffolder {
             return None;
         }
 
-        // Sort descending by support count, breaking ties deterministically by lowest target index
         candidates.sort_unstable_by_key(|&(target, support)| (std::cmp::Reverse(support), target));
 
-        // Bifurcation safety: if top 2 candidates have nearly identical support (ratio < 1.25),
-        // do not guess blindly into an ambiguous repeat branch
         if candidates.len() > 1 {
             let (top_target, top_sup) = candidates[0];
             let (_, second_sup) = candidates[1];
             if second_sup > 0 && (top_sup as f64 / second_sup as f64) < 1.25 {
-                return None; // Ambiguous fork
+                return None;
             }
             return Some((top_target, top_sup));
         }
@@ -367,7 +345,6 @@ impl Scaffolder {
     }
 }
 
-/// Writes scaffolds to a FASTA file.
 pub fn write_scaffolds_fasta<P: AsRef<Path>>(scaffolds: &[Unitig], out_path: P) -> Result<()> {
     let file = File::create(out_path)?;
     let mut writer = std::io::BufWriter::with_capacity(1024 * 1024, file);

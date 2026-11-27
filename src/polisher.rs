@@ -1,21 +1,14 @@
-//! Mismatch Corrector & Base Polisher (Module 4.2).
-//!
-//! Re-aligns reads against assembled contigs to calculate position-wise consensus,
-//! correcting residual substitution errors and homopolymer indels.
-
 use crate::dna::Kmer256;
 use crate::graph::Unitig;
 use hashbrown::HashMap;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Read-alignment consensus polisher that corrects substitution errors on assembled contigs.
 pub struct Polisher {
-    /// Seed $k$-mer size used to anchor reads onto assembled contigs.
     pub k: usize,
-    /// Minimum read coverage depth at a contig position required to consider a consensus base substitution.
+
     pub min_coverage_support: u32,
-    /// Enables stricter diploid-aware consensus voting (`--careful`) with higher coverage and dominance thresholds.
+
     pub careful: bool,
 }
 
@@ -50,7 +43,6 @@ impl Polisher {
                         continue;
                     }
                     if let Some(&(existing_c, _, _)) = kmer_pos.get(&can) {
-                        // Multi-mapped k-mer across different contigs
                         if k >= 11 || (existing_c as usize) != c_idx {
                             kmer_pos.remove(&can);
                             seen_repeats.insert(can);
@@ -102,8 +94,6 @@ impl Polisher {
                     let c_len = tallies[c_idx].len();
 
                     if r_is_rc == c_is_rc {
-                        // Forward alignment: read[r_idx] aligns to contig[c_pos],
-                        // so read[read_offset] aligns to contig[c_pos - r_idx + read_offset].
                         let start_contig = c_pos as isize - r_idx as isize;
                         for (read_offset, &base) in read.iter().enumerate() {
                             let curr_c_pos = start_contig + read_offset as isize;
@@ -115,9 +105,6 @@ impl Polisher {
                             }
                         }
                     } else {
-                        // Reverse-complement alignment: read[r_idx..r_idx+k] is RC of contig[c_pos..c_pos+k].
-                        // Therefore read[r_idx] aligns to contig[c_pos + k - 1], and read[r_idx + k - 1] aligns to contig[c_pos].
-                        // In general, read[read_offset] aligns to contig[(c_pos + k - 1 + r_idx) - read_offset].
                         let start_contig = c_pos as isize + k as isize - 1 + r_idx as isize;
                         for (read_offset, &base) in read.iter().enumerate() {
                             let curr_c_pos = start_contig - read_offset as isize;
@@ -187,7 +174,6 @@ impl Polisher {
         (contigs, total_corrections)
     }
 
-    /// Polishes contigs by consensus base-calling.
     pub fn polish_contigs(&self, contigs: Vec<Unitig>, reads: &[Vec<u8>]) -> (Vec<Unitig>, usize) {
         let k = self.k;
         if k == 0 || k > 128 || contigs.is_empty() || reads.is_empty() {
@@ -206,7 +192,6 @@ impl Polisher {
         self.apply_consensus(contigs, &tallies)
     }
 
-    /// Polishes contigs by consensus base-calling directly from PackedReads without intermediate vectors.
     pub fn polish_contigs_packed(
         &self,
         contigs: Vec<Unitig>,
@@ -238,8 +223,6 @@ impl Polisher {
             }
         });
 
-        // Sidecar pass: ambiguous reads with N positions vote with their clean flanking bases.
-        // N bases return None from base_to_2bit and contribute zero to the tally.
         packed.ambiguous_sidecar.par_chunks(4096).for_each(|chunk| {
             for raw_read in chunk {
                 Self::align_read_to_tallies(raw_read, k, &kmer_pos, &tallies);

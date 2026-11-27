@@ -1,5 +1,3 @@
-//! Primary CLI entry point for `spades-rs` (`assemble`, `qc`, `eval`, `polish`, and `benchmark`).
-
 use clap::{Args, Parser, Subcommand};
 use spades_rs::assemble::{
     run_assembly, write_contigs_fasta, AssemblerConfig, AssemblyMode, PolishMode,
@@ -29,107 +27,81 @@ struct Cli {
 #[derive(Args, Debug)]
 #[allow(clippy::struct_excessive_bools)]
 struct AssembleArgs {
-    /// Input FASTQ / FASTA files (can specify multiple or gzipped .fq.gz)
     #[arg(short, long, num_args = 0..)]
     inputs: Vec<PathBuf>,
 
-    /// File with forward paired-end reads (SPAdes -1 option)
     #[arg(short = '1', long = "pe1-1", value_name = "FILE")]
     pe1_1: Option<PathBuf>,
 
-    /// File with reverse paired-end reads (SPAdes -2 option)
     #[arg(short = '2', long = "pe1-2", value_name = "FILE")]
     pe1_2: Option<PathBuf>,
 
-    /// File with unpaired / single reads (SPAdes -s option)
     #[arg(short = 's', long = "pe1-s", value_name = "FILE")]
     pe1_s: Option<PathBuf>,
 
-    /// File with interleaved paired-end reads (SPAdes --12 option)
     #[arg(long = "12", value_name = "FILE", conflicts_with_all = ["pe1_1", "pe1_2", "pe1_s"])]
     pe1_12: Option<PathBuf>,
 
-    /// Output contigs FASTA file or output directory
     #[arg(short, long, default_value = "contigs.fasta")]
     output: PathBuf,
 
-    /// K-mer size (must be odd, between 11 and 127)
     #[arg(short, long, default_value_t = 31, value_parser = validate_k)]
     k: usize,
 
-    /// Minimum average coverage threshold for contigs
     #[arg(short, long, default_value_t = 5.0, value_parser = validate_non_negative_f64)]
     coverage: f64,
 
-    /// Minimum contig length to output (bp)
     #[arg(short, long, default_value_t = 200)]
     min_len: usize,
 
-    /// Number of worker threads (defaults to system logical threads)
     #[arg(short, long, value_parser = validate_positive_usize)]
     threads: Option<usize>,
 
-    /// Run BayesHammer read error correction before assembling
     #[arg(long)]
     error_correct: bool,
 
-    /// Run careful mode (tries to reduce number of mismatches and short indels)
     #[arg(long)]
     careful: bool,
 
-    /// Enable metaSPAdes metagenomics mode for uneven coverage datasets
     #[arg(long, conflicts_with_all = ["plasmid", "rna", "sc", "diploid"])]
     meta: bool,
 
-    /// Enable plasmidSPAdes mode to extract plasmids into a separate FASTA
     #[arg(long, conflicts_with_all = ["meta", "rna", "sc", "diploid"])]
     plasmid: bool,
 
-    /// Enable rnaSPAdes mode for transcriptome and alternative splicing isoforms
     #[arg(long, conflicts_with_all = ["meta", "plasmid", "sc", "diploid"])]
     rna: bool,
 
-    /// Enable scSPAdes mode for single-cell MDA coverage normalization
     #[arg(long, conflicts_with_all = ["meta", "plasmid", "rna", "diploid"])]
     sc: bool,
 
-    /// Enable dipSPAdes mode separating heterozygous polymorphic bubbles into haplotigs.fasta
     #[arg(long, conflicts_with_all = ["meta", "plasmid", "rna", "sc"])]
     diploid: bool,
 
-    /// Forward mate-pair reads (jumping library, 3-8 kb insert)
     #[arg(long = "mp1-1", requires = "mp1_2")]
     mp1_1: Option<PathBuf>,
 
-    /// Reverse mate-pair reads (jumping library, 3-8 kb insert)
     #[arg(long = "mp1-2", requires = "mp1_1")]
     mp1_2: Option<PathBuf>,
 
-    /// Disable consensus base polishing
     #[arg(long)]
     no_polish: bool,
 
-    /// Oxford Nanopore reads for hybrid long-read repeat bridging
     #[arg(long)]
     nanopore: Option<PathBuf>,
 
-    /// PacBio HiFi reads for hybrid long-read repeat bridging
     #[arg(long)]
     pacbio: Option<PathBuf>,
 
-    /// Path to trusted contigs / prior high-confidence backbones
     #[arg(long, value_delimiter = ',', num_args = 1..)]
     trusted_contigs: Option<Vec<PathBuf>>,
 
-    /// File with barcoded linked reads for SpLitteR repeat resolution (TELL-Seq or 10x)
     #[arg(long = "splitter", aliases = ["linked-reads"], value_delimiter = ',', num_args = 1..)]
     splitter: Option<Vec<PathBuf>>,
 
-    /// Optional list of k-mers for multi-k iterative assembly (e.g. 21,33,55)
     #[arg(long, value_delimiter = ',', num_args = 1.., value_parser = validate_k)]
     multik: Option<Vec<usize>>,
 
-    /// Maximum physical memory budget in GB (defaults to Available System RAM - 20%)
     #[arg(long, value_parser = validate_positive_f64)]
     max_memory: Option<f64>,
 }
@@ -137,28 +109,21 @@ struct AssembleArgs {
 #[derive(Subcommand, Debug)]
 #[allow(clippy::large_enum_variant)]
 enum Commands {
-    /// Assemble reads from FASTQ / FASTA files into contigs and scaffolds
     Assemble(AssembleArgs),
 
-    /// Stage 2: Quality control, adapter clipping, and read preprocessing
     #[command(name = "qc", aliases = ["preprocess"])]
     Qc(QcArgs),
 
-    /// Stage 5: QUAST-equivalent assembly evaluation
     #[command(name = "eval")]
     Eval(EvalArgs),
 
-    /// Stage 5: Standalone consensus base polishing for draft contigs
     #[command(name = "polish")]
     Polish(PolishArgs),
 
-    /// Run automatic benchmark on SPAdes reference test dataset
     Benchmark {
-        /// Path to SPAdes test dataset directory (defaults to data/)
         #[arg(long)]
         test_dir: Option<PathBuf>,
 
-        /// K-mer size
         #[arg(short, long, default_value_t = 31, value_parser = validate_k)]
         k: usize,
     },

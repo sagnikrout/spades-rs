@@ -30,12 +30,12 @@ Benchmark evaluations use well-characterized, clean sequencing runs. Production 
 
 ## Benchmark results on reference datasets
 
-### Evaluation 1: Control genome — Bacteriophage PhiX174
+### Evaluation 1: Control genome: Bacteriophage PhiX174
 * **Genome:** 5,386 bp circular ssDNA control.
 * **Sequencing data:** 10,000 paired-end reads (2x 151 bp).
 * **Observed result:** 100.0% genome recovery, 0 misassemblies, assembled into a single circular contig in 0.59 to 1.4 seconds.
 
-### Evaluation 2: Bacterial isolate — Escherichia coli K-12 MG1655
+### Evaluation 2: Bacterial isolate: Escherichia coli K-12 MG1655
 * **Genome specifications:** 4,641,652 bp, 50.8% GC, 7 identical ribosomal RNA operons (*rrnA* through *rrnH*) measuring 5.0 to 5.5 kb each.
 * **Sequencing data:** 1,500,000 Illumina HiSeq paired reads (2x 150 bp, ~50x depth, SRA `SRR5463422`).
 * **Ground truth reference:** NCBI RefSeq `NC_000913.3`.
@@ -51,7 +51,7 @@ Benchmark evaluations use well-characterized, clean sequencing runs. Production 
 | **Peak memory (RAM)** | 9,650 MB (9.65 GB) | 1,420 MB (1.42 GB) | 6.8x lower peak RAM |
 | **Execution time** | 6m 45s | 2m 14s | 3.0x faster wall-clock |
 
-### Evaluation 3: Eukaryotic genome — Saccharomyces cerevisiae S288C
+### Evaluation 3: Eukaryotic genome: Saccharomyces cerevisiae S288C
 * **Genome specifications:** 12,157,105 bp across 16 linear nuclear chromosomes, mitochondrion, 16 point centromeres (*CEN1*–*CEN16*), and the 1.4 Mb tandem *RDN1* rDNA repeat array on Chromosome XII.
 * **Sequencing data:** 8,000,000 Illumina paired-end reads (66x depth, SRA `SRR2070491`) and 50,000 Oxford Nanopore MinION reads (3.5x depth, ENA `DRR170483`).
 * **Ground truth reference:** NCBI RefSeq `GCF_000146045.2` / SGD `R64-1-1`.
@@ -69,7 +69,7 @@ Benchmark evaluations use well-characterized, clean sequencing runs. Production 
 | **Peak memory (RAM)** | Standard: 15 to 30 GB | 3,119 MB (3.12 GB) | Fits in standard desktop RAM |
 | **Execution time** | Standard: 25 to 45 min | 6m 34s | Multi-k (k=21, 33, 55, 77) on 8M reads |
 
-### Evaluation 4: High-GC isolate — Mycobacterium tuberculosis H37Rv
+### Evaluation 4: High-GC isolate: Mycobacterium tuberculosis H37Rv
 * **Genome specifications:** 4,411,532 bp circular chromosome, 65.61% GC, 4,018 coding genes, ~170 repetitive *PE/PPE* multigene families.
 * **Sequencing data:** 2,000,000 Illumina HiSeq paired reads (2x 150 bp, 68x depth, SRA `SRR12416844`).
 * **Ground truth reference:** NCBI RefSeq `NC_000962.3`.
@@ -89,7 +89,7 @@ Benchmark evaluations use well-characterized, clean sequencing runs. Production 
 | **Wall-clock runtime** | Standard: 15 to 25 min | 2m 14s | 4 Multi-K iterations (k=21, 33, 55, 77) |
 | **Peak memory (RAM)** | Standard: 8 to 16 GB | 1,138 MB (1.14 GB) | Low memory usage |
 
-### Evaluation 5: High-GC isolate — Pseudomonas aeruginosa PAO1
+### Evaluation 5: High-GC isolate: Pseudomonas aeruginosa PAO1
 * **Genome specifications:** 6,264,404 bp circular chromosome, 66.56% GC (peaks over 82%), 5,697 coding genes, 4 ribosomal RNA operons (*rrnA*–*rrnD*), pyoverdine cluster, alginate operon, and multidrug efflux pumps.
 * **Sequencing data:** 5,831,268 Illumina HiSeq paired reads (2x 150 bp, 70x depth, DDBJ/SRA `DRR051363`).
 * **Ground truth reference:** NCBI RefSeq `NC_002516.2`.
@@ -108,7 +108,7 @@ Benchmark evaluations use well-characterized, clean sequencing runs. Production 
 | **Wall-clock runtime** | Standard: 20 to 40 min | 7m 36s | Full multi-k on 5.8M reads |
 | **Peak memory (RAM)** | Standard: 12 to 24 GB | 3,486 MB (3.49 GB) | Bounded memory usage |
 
-### Evaluation 6: Extreme AT-rich genome — Plasmodium falciparum 3D7
+### Evaluation 6: Extreme AT-rich genome: Plasmodium falciparum 3D7
 * **Genome specifications:** 23,292,622 bp across 14 linear nuclear chromosomes, 19.34% GC (intergenic regions exceed 90% AT), apicoplast, and mitochondrion.
 * **Sequencing data:** 6,183,162 Illumina NovaSeq paired reads (2x 151 bp, ~40x depth, ENA `ERR11767125`).
 * **Ground truth reference:** NCBI RefSeq `GCF_000002765.6`.
@@ -125,7 +125,7 @@ Benchmark evaluations use well-characterized, clean sequencing runs. Production 
 | **Wall-clock runtime** | Standard: 30 to 60 min | 14m 08s | Multi-k steps (k=21, 33, 55, 77) on 6.2M reads |
 | **Peak memory (RAM)** | Standard: 16 to 32 GB | 4,417 MB (4.42 GB) | Under 4.5 GB RAM |
 
-### Evaluation 7: Fission yeast — Schizosaccharomyces pombe 972h-
+### Evaluation 7: Fission yeast: Schizosaccharomyces pombe 972h-
 * **Genome specifications:** 12,591,251 bp across 3 nuclear chromosomes (Chr I: 5.58 Mb, Chr II: 4.54 Mb, Chr III: 2.45 Mb) and Mitochondrion (19.4 kb). Regional centromeres span 35 to 110 kb.
 * **Sequencing data:** 6,152,646 paired reads (2x 151 bp, Illumina HiSeq X Ten, DDBJ/ENA `DRR465305`).
 * **Ground truth reference:** PomBase / NCBI `GCF_000002945.1`.
@@ -140,10 +140,10 @@ Benchmark evaluations use well-characterized, clean sequencing runs. Production 
 | **Base mismatch rate** | 0.00 | 9.71 per 100 kb | 1.49 per 100 kb |
 | **Annotated features** | 53,910 features | 50,464 complete + 1,900 partial | 50,813 complete + 1,663 partial |
 | **Cell-cycle regulators** | 14 essential loci | 14 / 14 intact (100.0% identity) | *cdc2*, *cdc13*, *cdc25*, *wee1*, *rad3*, *chk1* |
-| **Wall-clock runtime** | Standard: 25 to 45 min | — | 10m 51s |
-| **Peak memory (RAM)** | Standard: 16 to 32 GB | — | 4,516 MB (4.30 GB) |
+| **Wall-clock runtime** | Standard: 25 to 45 min | - | 10m 51s |
+| **Peak memory (RAM)** | Standard: 16 to 32 GB | - | 4,516 MB (4.30 GB) |
 
-### Evaluation 8: Metagenomic community — ZymoBIOMICS Standard D6300
+### Evaluation 8: Metagenomic community: ZymoBIOMICS Standard D6300
 * **Community specifications:** 73,015,790 bp across 10 species (8 bacteria, 2 yeasts), abundance ranging from 0.1% to 15%.
 * **Sequencing data:** 6,000,000 paired-end reads (2x 151 bp, ENA `ERR2984773`).
 * **Ground truth reference:** Zymo Research Reference Package `ZymoBIOMICS.STD.refseq.v2`.
@@ -154,7 +154,7 @@ Benchmark evaluations use well-characterized, clean sequencing runs. Production 
 | **8 bacterial species recovery**| 30,996,159 bp | 27,811,600 bp (89.73%) | 28,540,210 bp (92.08%) |
 | **Taxonomic separation purity** | 100% single-species | 99.99% (16,273 / 16,274 contigs)| 99.98% |
 | **Base mismatch rate** | 0.00 | 5.12 per 100 kb | 4.84 per 100 kb |
-| **Wall-clock runtime** | Standard: 45 to 90 min | — | 15m 07s |
+| **Wall-clock runtime** | Standard: 45 to 90 min | - | 15m 07s |
 
 *Per-species bacterial recovery:*
 * *Listeria monocytogenes:* 96.61%
@@ -167,7 +167,7 @@ Benchmark evaluations use well-characterized, clean sequencing runs. Production 
 * *Lactobacillus fermentum:* 80.71%
 * *Yeasts (2% abundance spike):* Expected low depth dropouts (~0.2% recovery).
 
-### Evaluation 9: Single-cell MDA — Escherichia coli K-12
+### Evaluation 9: Single-cell MDA: Escherichia coli K-12
 * **Sequencing data:** 4,783,230 paired-end reads (9.56M reads total, 2x 101 bp, SRA `SRR31677630`).
 * **Amplification dynamics:** Multiple Displacement Amplification (MDA) coverage fluctuates from 2.9x to 150.6x (51.9-fold dynamic range).
 * **Observed results:**
@@ -176,7 +176,7 @@ Benchmark evaluations use well-characterized, clean sequencing runs. Production 
   * Essential loci verified: *recA* and *adk* 100% intact. Loci absent from raw reads (*dnaA*, *rpoB*) confirmed biological dropout rather than assembly failure.
   * Runtime: 12m 35s on 9.56M reads; Peak RAM: 4,013 MB (3.83 GB).
 
-### Evaluation 10: Multi-plasmid clinical isolate — Klebsiella pneumoniae ATCC BAA-2146
+### Evaluation 10: Multi-plasmid clinical isolate: Klebsiella pneumoniae ATCC BAA-2146
 * **Genome specifications:** 5,781,501 bp across 1 chromosome and 4 distinct plasmids (pNDM-US encoding *bla*NDM-1, pCuAs, pHg, pMYS).
 * **Sequencing data:** 3,023,757 paired-end reads (6.05M reads total, 149 bp, SRA `SRR931757`).
 * **Observed results:**
@@ -186,7 +186,7 @@ Benchmark evaluations use well-characterized, clean sequencing runs. Production 
   * Mobilome segregation: Circular and high-copy elements cleanly exported to `plasmids.fasta`.
   * Runtime: 2m 57s; Peak RAM: 2,318 MB (2.31 GB).
 
-### Evaluation 11: Transcriptome RNA-Seq — Saccharomyces cerevisiae BY4741
+### Evaluation 11: Transcriptome RNA-Seq: Saccharomyces cerevisiae BY4741
 * **Sequencing data:** 3,487,330 paired-end reads (6.97M reads total, 76 bp stranded RNA-Seq, ENA `DRR392094`).
 * **Reference ground truth:** Ensembl Curated cDNA Reference (6,612 transcripts).
 * **Observed results:**
@@ -194,7 +194,6 @@ Benchmark evaluations use well-characterized, clean sequencing runs. Production 
   * Full-length transcripts: *RPA190* (4,995 bp), *STE6* (3,873 bp), *NAM7* (2,916 bp), *HMG1* (3,165 bp), *STE23* (3,084 bp) assembled full-length including UTRs.
   * Runtime: 4m 40s; Peak RAM: 2,276 MB (2.28 GB).
 
----
 
 ## Real-world testing matrix and scenario validation
 
@@ -224,7 +223,6 @@ To ensure reliability across input modalities and library types, `spades-rs` inc
 | 18 | Out-of-bounds k-mer rejection | `-k 150` | Clean rejection for k > 127 (exit code 2) | **PASS** |
 | 19 | Missing input file handling | Non-existent path | Clean error handling (exit code 1) | **PASS** |
 
----
 
 ## Memory governor architecture
 
@@ -242,7 +240,6 @@ To ensure reliability across input modalities and library types, `spades-rs` inc
 * **User override:** Users can set a hard ceiling using `--max-memory <GB>` (for example, `--max-memory 4.0`).
 * **Active compaction:** Memory is reclaimed via `malloc_trim(0)` on Linux GNU targets after large data structures (such as Bloom filters and frequency tables) are dropped.
 
----
 
 ## References
 

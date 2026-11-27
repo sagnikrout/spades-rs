@@ -1,23 +1,15 @@
-//! SpLitteR: Linked-Read / Synthetic Long-Read Scaffolding Engine (Module 6.6).
-//!
-//! Reconstructs long-range genomic scaffolds from barcoded linked reads (e.g., 10x Genomics, TELL-Seq)
-//! by tracing shared barcode co-occurrence across assembly graph unitigs to resolve repeat bifurcations.
-//! References: Tolstoganov et al. (2024) PeerJ 10.7717/peerj.18050.
-
 use crate::dna::Kmer256;
 use crate::fastq::LinkedReadRecord;
 use crate::graph::Unitig;
 use hashbrown::{HashMap, HashSet};
 use rayon::prelude::*;
 
-/// Configuration and engine for linked-read repeat resolution.
 #[derive(Clone, Debug)]
 pub struct LinkedReadResolver {
-    /// K-mer size used for graph anchoring.
     pub k: usize,
-    /// Minimum number of distinct barcoded molecules supporting a bridge between unitigs.
+
     pub min_shared_barcodes: usize,
-    /// Minimum read count per barcode cluster to be considered informative.
+
     pub min_reads_per_barcode: usize,
 }
 
@@ -32,7 +24,6 @@ impl Default for LinkedReadResolver {
 }
 
 impl LinkedReadResolver {
-    /// Creates a new [`LinkedReadResolver`] with the specified anchoring $k$-mer size and default barcode thresholds.
     pub fn new(k: usize) -> Self {
         Self {
             k,
@@ -40,7 +31,6 @@ impl LinkedReadResolver {
         }
     }
 
-    /// Resolves repeat bifurcations and scaffolds unitigs using linked-read barcode co-occurrence.
     pub fn bridge_with_linked_reads(
         &self,
         contigs: Vec<Unitig>,
@@ -52,8 +42,6 @@ impl LinkedReadResolver {
 
         let k = self.k;
 
-        // Step 1: Index unique k-mer anchors across contigs
-        // Build map: canonical k-mer -> contig_idx
         let mut kmer_to_contig: HashMap<Kmer256, usize> = HashMap::new();
         let mut ambiguous_kmers: HashSet<Kmer256> = HashSet::new();
 
@@ -83,8 +71,6 @@ impl LinkedReadResolver {
             return contigs;
         }
 
-        // Step 2: Group reads by barcode and collect visited contigs
-        // barcode -> (set of visited contigs)
         let mut barcode_groups: HashMap<u64, Vec<&[u8]>> = HashMap::new();
         for r in linked_reads {
             if let Some(bc) = r.barcode {
@@ -92,7 +78,6 @@ impl LinkedReadResolver {
             }
         }
 
-        // Filter barcodes by minimum read count and map to contigs
         let barcode_contigs: Vec<HashSet<usize>> = barcode_groups
             .into_par_iter()
             .filter(|(_, seqs)| seqs.len() >= self.min_reads_per_barcode)
@@ -102,7 +87,7 @@ impl LinkedReadResolver {
                     if seq.len() < k {
                         continue;
                     }
-                    // Sample k-mers along read
+
                     let step = (k / 2).max(1);
                     for i in (0..=(seq.len() - k)).step_by(step) {
                         if let Some(kmer) = Kmer256::from_bytes(&seq[i..i + k], k) {
@@ -117,11 +102,9 @@ impl LinkedReadResolver {
             })
             .collect();
 
-        // Step 3: Count pairwise barcode co-occurrences between contigs
         let mut pair_counts: HashMap<(usize, usize), usize> = HashMap::new();
         for visited in barcode_contigs {
             if visited.len() < 2 || visited.len() > 20 {
-                // Ignore empty or overly promiscuous barcode droplets
                 continue;
             }
             let list: Vec<usize> = visited.into_iter().collect();
@@ -134,20 +117,17 @@ impl LinkedReadResolver {
             }
         }
 
-        // Step 4: Filter connections with sufficient shared barcodes
         let mut candidates: Vec<((usize, usize), usize)> = pair_counts
             .into_iter()
             .filter(|&(_, count)| count >= self.min_shared_barcodes)
             .collect();
 
-        // Sort descending by barcode support, breaking ties deterministically by contig pair
         candidates.sort_unstable_by_key(|a| (std::cmp::Reverse(a.1), a.0));
 
         if candidates.is_empty() {
             return contigs;
         }
 
-        // Step 5: Greedy non-conflicting scaffold chaining
         let n = contigs.len();
         let mut parent: Vec<usize> = (0..n).collect();
         fn find(i: usize, parent: &mut [usize]) -> usize {
@@ -168,7 +148,7 @@ impl LinkedReadResolver {
             let root_u = find(u, &mut parent);
             let root_v = find(v, &mut parent);
             if root_u == root_v {
-                continue; // Avoid cycles
+                continue;
             }
 
             if right_neighbor[u].is_none() && !has_left_neighbor[v] {
@@ -188,7 +168,6 @@ impl LinkedReadResolver {
             return contigs;
         }
 
-        // Reconstruct scaffolds
         let mut chained = Vec::with_capacity(n);
         let mut visited = vec![false; n];
 
@@ -197,7 +176,6 @@ impl LinkedReadResolver {
                 continue;
             }
 
-            // Walk along chain
             let mut curr = i;
             let mut scaffold_seq = contigs[curr].sequence.clone();
             let mut total_coverage =
@@ -208,7 +186,7 @@ impl LinkedReadResolver {
 
             while let Some(next) = right_neighbor[curr] {
                 visited[next] = true;
-                // Insert standard 100-bp N scaffold gap
+
                 scaffold_seq.extend_from_slice(&[b'N'; 100]);
                 scaffold_seq.extend_from_slice(&contigs[next].sequence);
                 total_coverage +=
@@ -232,7 +210,6 @@ impl LinkedReadResolver {
             });
         }
 
-        // Add any remaining unchained contigs
         for (i, c) in contigs.into_iter().enumerate() {
             if !visited[i] {
                 chained.push(c);

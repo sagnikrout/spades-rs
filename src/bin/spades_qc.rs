@@ -1,5 +1,3 @@
-//! Standalone CLI binary (`spades-qc`) for FASTQ quality control, adapter trimming, and read filtering.
-
 use clap::Parser;
 use spades_rs::cli::{run_qc_cmd, QcArgs};
 

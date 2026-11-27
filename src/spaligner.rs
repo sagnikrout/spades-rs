@@ -1,19 +1,11 @@
-//! Hybrid Long-Read Resolver (Module 3.3: Spaligner).
-//!
-//! Maps PacBio HiFi and Oxford Nanopore (ONT) long reads across assembly graph unitigs
-//! using seed chaining, repeat seed filtering, and bidirected port involution chaining
-//! to resolve multi-kilobase repeats and bridge unitigs into chromosome-scale scaffolds.
-
 use crate::dna::{canonical_kmer_u64, revcomp_bytes, string_to_kmer};
 use crate::graph::Unitig;
 use hashbrown::HashMap;
 use rayon::prelude::*;
 
-/// Hybrid long-read scaffolding engine using seed-and-chain alignment across unitigs.
 pub struct LongReadResolver {
-    /// Primary de Bruijn graph k-mer size used for terminal unitig overlap detection.
     pub k: usize,
-    /// Minimum number of exact seed k-mer hits required to anchor a long read to a unitig.
+
     pub min_seed_matches: usize,
 }
 
@@ -26,12 +18,10 @@ impl Default for LongReadResolver {
     }
 }
 
-/// Pair of unique flanking unitig indices `(from_unitig, to_unitig)` bridged by a long read.
 type BridgePair = (usize, usize);
-/// Orientation and intermediate repeat path `(from_is_rev, repeat_path, to_is_rev)`.
+
 type BridgeConfig = (bool, Vec<(usize, bool)>, bool);
 
-/// Contiguous anchor interval of a long read mapped onto a single unitig.
 #[derive(Clone, Debug)]
 struct ReadAnchor {
     u_idx: usize,
@@ -41,7 +31,6 @@ struct ReadAnchor {
     hits: usize,
 }
 
-/// Union-find structure used to prevent cyclic scaffold chains during greedy link merging.
 struct DisjointSet {
     parent: Vec<usize>,
 }
@@ -80,8 +69,6 @@ impl DisjointSet {
 }
 
 impl LongReadResolver {
-    /// Bridges short-read unitigs using long reads by unrolling copy-number repeats
-    /// and resolving multi-copy unitig chains into chromosome scaffolds.
     pub fn bridge_with_long_reads(
         &self,
         unitigs: Vec<Unitig>,
@@ -112,7 +99,6 @@ impl LongReadResolver {
         };
         let n_unitigs = unitigs.len();
 
-        // 1. Calculate expected coverage depth to distinguish repeats from unique contigs
         let mut covs: Vec<f64> = unitigs
             .iter()
             .filter(|u| u.sequence.len() >= 500)
@@ -147,7 +133,6 @@ impl LongReadResolver {
             is_unique_flank.iter().filter(|&&u| u).count()
         );
 
-        // 2. Build seed k-mer index mapping canonical seed -> Vec<(unitig_idx, is_rc)>
         let mut seed_to_unitig: HashMap<u64, Vec<(u32, bool)>> =
             HashMap::with_capacity(unitigs.len() * 50);
 
@@ -166,7 +151,6 @@ impl LongReadResolver {
             }
         }
 
-        // Filter high-frequency repeat seeds for large eukaryotic graphs
         if unitigs.len() > 10 {
             let initial_seeds = seed_to_unitig.len();
             seed_to_unitig.retain(|_, matches| matches.len() <= 5);
@@ -181,7 +165,6 @@ impl LongReadResolver {
             }
         }
 
-        // 3. Trace ordered unitig anchors along each long read in parallel
         let min_support = self.min_seed_matches;
         let bridge_lists: Vec<HashMap<BridgePair, Vec<BridgeConfig>>> = long_reads
             .par_chunks(256)
@@ -347,7 +330,6 @@ impl LongReadResolver {
             all_bridges.len()
         );
 
-        // 4. Resolve bridges using Bidirected Port Involution Chaining
         let mut sorted_bridges: Vec<((usize, usize), Vec<BridgeConfig>)> = all_bridges
             .into_iter()
             .filter(|(_, obs)| obs.len() >= min_support)
@@ -370,7 +352,6 @@ impl LongReadResolver {
                 continue;
             };
 
-            // For larger graphs, enforce dominant orientation consistency >= 70%
             if unitigs.len() > 10 && (sup as f64) / (obs.len() as f64) < 0.70 {
                 continue;
             }
@@ -400,7 +381,6 @@ impl LongReadResolver {
             chained_bridges
         );
 
-        // 5. Reconstruct linear scaffold paths
         let mut visited_unitigs = vec![false; n_unitigs];
         let mut stitched_contigs: Vec<Unitig> = Vec::new();
 

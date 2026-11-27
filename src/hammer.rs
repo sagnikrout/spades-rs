@@ -1,16 +1,9 @@
-//! BayesHammer-inspired Fast SIMD Read Error Corrector (Module 1.3).
-//!
-//! Identifies sequencing errors in reads by comparing against the solid k-mer spectrum
-//! and corrects isolated single-nucleotide errors using 2-bit constant-time Hamming distance.
-
 use crate::bloom::TwoTierFilter;
 use crate::dna::Kmer256;
 use hashbrown::HashSet;
 use rayon::prelude::*;
 
-/// Predicate over canonical $k$-mers defining the solid $k$-mer spectrum.
 pub trait KmerSolidCheck: Sync {
-    /// Returns `true` if the canonical $k$-mer belongs to the solid spectrum.
     fn is_solid(&self, canonical: Kmer256) -> bool;
 }
 
@@ -28,36 +21,23 @@ impl KmerSolidCheck for HashSet<Kmer256> {
     }
 }
 
-/// Computes the number of nucleotide mismatches between two 2-bit packed sequences.
-/// Executes in 4 CPU cycles using bitwise OR and POPCNT instructions.
-///
-/// ```
-/// use spades_rs::hammer::hamming_distance_2bit;
-/// assert_eq!(hamming_distance_2bit(0b0001_1011, 0b0001_1011), 0);
-/// assert_eq!(hamming_distance_2bit(0b0001_1011, 0b0001_1000), 1);
-/// ```
 #[inline(always)]
 pub fn hamming_distance_2bit(a: u64, b: u64) -> u32 {
     let diff = a ^ b;
-    // In 2-bit DNA encoding, a mismatch occurs if either or both bits of a pair differ.
+
     let base_diffs = (diff | (diff >> 1)) & 0x5555_5555_5555_5555;
     base_diffs.count_ones()
 }
 
-/// BayesHammer-inspired single-nucleotide read error corrector operating against a solid $k$-mer filter.
 pub struct ErrorCorrector {
-    /// $k$-mer size used to test candidate base substitutions against the solid $k$-mer spectrum.
     pub k: usize,
 }
 
 impl ErrorCorrector {
-    /// Creates a new [`ErrorCorrector`] for the given $k$-mer length.
     pub fn new(k: usize) -> Self {
         Self { k }
     }
 
-    /// Corrects a single read in-place using a reusable scratch buffer against the solid k-mer filter.
-    /// Returns `true` if at least one single-nucleotide error was corrected.
     pub fn correct_read_in_place(
         &self,
         seq: &mut [u8],
@@ -67,8 +47,6 @@ impl ErrorCorrector {
         self.correct_read_with_check(seq, scratch, filter)
     }
 
-    /// Corrects a single read in-place against an exact solid $k$-mer set (zero Bloom false positives).
-    /// Returns `true` if at least one single-nucleotide error was corrected.
     pub fn correct_read_with_solid_set(
         &self,
         seq: &mut [u8],
@@ -78,9 +56,6 @@ impl ErrorCorrector {
         self.correct_read_with_check(seq, scratch, solid_kmers)
     }
 
-    /// Corrects a single read in-place against any [`KmerSolidCheck`] spectrum oracle.
-    /// Requires an unambiguous best substitution (`tie_count == 1`) and `gain >= 2` when
-    /// at least 3 $k$-mers overlap the candidate position.
     pub fn correct_read_with_check<S: KmerSolidCheck>(
         &self,
         seq: &mut [u8],
@@ -199,7 +174,6 @@ impl ErrorCorrector {
         modified
     }
 
-    /// Corrects reads in parallel using the TwoTierFilter solid k-mer index.
     pub fn correct_reads(
         &self,
         reads: Vec<Vec<u8>>,
@@ -229,11 +203,10 @@ mod tests {
 
     #[test]
     fn test_hamming_distance_2bit() {
-        // 0 mismatches
         assert_eq!(hamming_distance_2bit(0b0001_1011, 0b0001_1011), 0);
-        // 1 mismatch in last base
+
         assert_eq!(hamming_distance_2bit(0b0001_1011, 0b0001_1000), 1);
-        // 4 mismatches across 4 bases
+
         assert_eq!(hamming_distance_2bit(0b0000_0000, 0b0101_0101), 4);
     }
 
@@ -243,7 +216,6 @@ mod tests {
         let corrector = ErrorCorrector::new(k);
         let filter = TwoTierFilter::new(1024 * 1024);
 
-        // Populate a clean reference sequence into filter as solid (seen twice)
         let ref_seq = b"ACGTACGTACGT";
         for _ in 0..2 {
             for i in 0..=(ref_seq.len() - k) {
@@ -253,7 +225,6 @@ mod tests {
             }
         }
 
-        // Mutate single base in the middle: 'T' (pos 3) -> 'G'
         let mut mutated = b"ACGGACGTACGT".to_vec();
         let mut scratch = Vec::new();
 
