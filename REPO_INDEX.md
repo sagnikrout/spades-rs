@@ -8,7 +8,7 @@ Update these files on every release:
 1. `Cargo.toml`: Bump `version` and verify dependency versions.
 2. `CITATION.cff`: Update `version` and `date-released`.
 3. `README.md`: Update version badges, CLI flags, benchmark tables, and supported modes.
-4. `CONTRIBUTING.md`: Update test counts (currently 113 unit and integration tests) and toolchain requirements.
+4. `CONTRIBUTING.md`: Update test counts (currently 115 unit and integration tests) and toolchain requirements.
 5. `TECHNICAL_REPORT_AND_ROADMAP.md`: Update architecture status, completed milestones, and known limitations.
 6. `REPO_INDEX.md`: Update file list, line counts, and audit status if modules are added or removed.
 

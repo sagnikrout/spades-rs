@@ -121,6 +121,81 @@ pub struct AssemblyResult {
     pub elapsed_secs: f64,
 }
 
+struct ShardedKmerCounter {
+    shards: Vec<std::sync::Mutex<HashMap<Kmer256, u32>>>,
+    shard_mask: usize,
+    per_shard_key_cap: Option<usize>,
+}
+
+impl ShardedKmerCounter {
+    fn new(num_shards: usize, initial_cap: usize, per_shard_key_cap: Option<usize>) -> Self {
+        let shards = (0..num_shards)
+            .map(|_| std::sync::Mutex::new(HashMap::with_capacity(initial_cap)))
+            .collect();
+        Self {
+            shards,
+            shard_mask: num_shards - 1,
+            per_shard_key_cap,
+        }
+    }
+
+    fn new_buffers(&self) -> Vec<Vec<Kmer256>> {
+        (0..self.shards.len())
+            .map(|_| Vec::with_capacity(256))
+            .collect()
+    }
+
+    fn flush_shard(&self, shard_idx: usize, buf: &mut Vec<Kmer256>) -> Result<()> {
+        if buf.is_empty() {
+            return Ok(());
+        }
+        let mut guard = self.shards[shard_idx]
+            .lock()
+            .map_err(|_| anyhow::anyhow!("k-mer shard mutex poisoned"))?;
+        for km in buf.drain(..) {
+            if let Some(cap) = self.per_shard_key_cap {
+                if let Some(cnt) = guard.get_mut(&km) {
+                    *cnt = cnt.saturating_add(1);
+                } else if guard.len() < cap {
+                    guard.insert(km, 1);
+                }
+            } else {
+                *guard.entry(km).or_insert(0) += 1;
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn push(&self, bufs: &mut [Vec<Kmer256>], kmer: Kmer256) -> Result<()> {
+        let shard_idx = (kmer.0 as usize) & self.shard_mask;
+        bufs[shard_idx].push(kmer);
+        if bufs[shard_idx].len() >= 256 {
+            self.flush_shard(shard_idx, &mut bufs[shard_idx])?;
+        }
+        Ok(())
+    }
+
+    fn flush_all(&self, bufs: &mut [Vec<Kmer256>]) -> Result<()> {
+        for (shard_idx, buf) in bufs.iter_mut().enumerate() {
+            self.flush_shard(shard_idx, buf)?;
+        }
+        Ok(())
+    }
+
+    fn for_each_entry(self, mut f: impl FnMut(Kmer256, u32)) -> Result<()> {
+        for shard in self.shards {
+            let mut map = shard
+                .into_inner()
+                .map_err(|_| anyhow::anyhow!("k-mer shard mutex poisoned"))?;
+            for (km, cnt) in map.drain() {
+                f(km, cnt);
+            }
+        }
+        Ok(())
+    }
+}
+
 pub fn run_assembly_with_packed_reads(
     packed: &crate::packed_reads::PackedReads,
     config: &AssemblerConfig,
@@ -180,18 +255,14 @@ pub fn run_assembly_with_packed_reads(
 
     println!("─── [Stage 3] Building Solid K-mer Index ───");
     let num_shards = (num_threads * 4).next_power_of_two().clamp(8, 64);
-    let shard_mask = num_shards - 1;
-    let shards: Vec<std::sync::Mutex<HashMap<Kmer256, u32>>> = (0..num_shards)
-        .map(|_| std::sync::Mutex::new(HashMap::with_capacity(75_000)))
-        .collect();
+    let stage3_counter = ShardedKmerCounter::new(num_shards, 75_000, None);
 
     (0..num_chunks)
         .into_par_iter()
         .try_for_each(|c_idx| -> Result<()> {
             let start = c_idx * chunk_size;
             let end = (start + chunk_size).min(num_reads);
-            let mut thread_buffers: Vec<Vec<Kmer256>> =
-                (0..num_shards).map(|_| Vec::with_capacity(256)).collect();
+            let mut thread_buffers = stage3_counter.new_buffers();
             let mut buf = Vec::with_capacity(512);
 
             for idx in start..end {
@@ -207,31 +278,13 @@ pub fn run_assembly_with_packed_reads(
                             None => true,
                         };
                         if keep {
-                            let shard_idx = (can.0 as usize) & shard_mask;
-                            thread_buffers[shard_idx].push(can);
-                            if thread_buffers[shard_idx].len() >= 256 {
-                                let mut guard = shards[shard_idx]
-                                    .lock()
-                                    .map_err(|_| anyhow::anyhow!("k-mer shard mutex poisoned"))?;
-                                for km in thread_buffers[shard_idx].drain(..) {
-                                    *guard.entry(km).or_insert(0) += 1;
-                                }
-                            }
+                            stage3_counter.push(&mut thread_buffers, can)?;
                         }
                     }
                 }
             }
 
-            for (shard_idx, tb) in thread_buffers.iter_mut().enumerate() {
-                if !tb.is_empty() {
-                    let mut guard = shards[shard_idx]
-                        .lock()
-                        .map_err(|_| anyhow::anyhow!("k-mer shard mutex poisoned"))?;
-                    for km in tb.drain(..) {
-                        *guard.entry(km).or_insert(0) += 1;
-                    }
-                }
-            }
+            stage3_counter.flush_all(&mut thread_buffers)?;
             Ok(())
         })?;
 
@@ -244,12 +297,9 @@ pub fn run_assembly_with_packed_reads(
     }
 
     let mut global_counts: HashMap<Kmer256, u32> = HashMap::with_capacity(5_000_000);
-    for shard in shards {
-        let mut map = shard
-            .into_inner()
-            .map_err(|_| anyhow::anyhow!("k-mer shard mutex poisoned"))?;
-        global_counts.extend(map.drain());
-    }
+    stage3_counter.for_each_entry(|km, cnt| {
+        global_counts.insert(km, cnt);
+    })?;
 
     let mut all_priors: Vec<Vec<u8>> = config.prior_contigs.clone().unwrap_or_default();
     if let Some(ref trusted) = config.trusted_contigs {
@@ -305,14 +355,26 @@ pub fn run_assembly_with_packed_reads(
         println!("─── [Stage 3.5] BayesHammer Single-Base Solid K-mer Error Correction ───");
         let corrector = crate::hammer::ErrorCorrector::new(k);
         let corrected_reads_count = std::sync::atomic::AtomicUsize::new(0);
-        let rescued_kmers: Vec<Vec<Kmer256>> = (0..num_chunks)
+        let per_shard_cap = config.memory_limits.map(|limits| {
+            let rss = crate::memory::MemoryLimits::current_rss_bytes();
+            let headroom = if rss > 0 {
+                limits.max_budget_bytes.saturating_sub(rss)
+            } else {
+                limits.max_budget_bytes / 4
+            };
+            let total_cap = (headroom / 64).clamp(250_000, 16_000_000);
+            (total_cap / num_shards).max(4_096)
+        });
+        let rescued_counter = ShardedKmerCounter::new(num_shards, 1_024, per_shard_cap);
+
+        (0..num_chunks)
             .into_par_iter()
-            .map(|c_idx| {
+            .try_for_each(|c_idx| -> Result<()> {
                 let start = c_idx * chunk_size;
                 let end = (start + chunk_size).min(num_reads);
                 let mut buf = Vec::with_capacity(512);
                 let mut scratch = Vec::with_capacity(512);
-                let mut local_rescued = Vec::new();
+                let mut thread_buffers = rescued_counter.new_buffers();
 
                 for idx in start..end {
                     packed.get_read(idx, &mut buf);
@@ -324,24 +386,25 @@ pub fn run_assembly_with_packed_reads(
                         for i in 0..=(buf.len() - k) {
                             if let Some(kmer) = Kmer256::from_bytes(&buf[i..i + k], k) {
                                 let (can, _) = kmer.canonical(k);
-                                local_rescued.push(can);
+                                if !solid_kmers.contains(&can) {
+                                    rescued_counter.push(&mut thread_buffers, can)?;
+                                }
                             }
                         }
                     }
                 }
-                local_rescued
-            })
-            .collect();
+                rescued_counter.flush_all(&mut thread_buffers)?;
+                Ok(())
+            })?;
 
-        for chunk_kmers in rescued_kmers {
-            for can in chunk_kmers {
-                let count = global_counts.entry(can).or_insert(0);
-                *count += 1;
-                if *count >= min_kmer_cov {
-                    solid_kmers.insert(can);
-                }
+        rescued_counter.for_each_entry(|can, rescued_cnt| {
+            let count = global_counts.entry(can).or_insert(0);
+            *count = count.saturating_add(rescued_cnt);
+            if *count >= min_kmer_cov {
+                solid_kmers.insert(can);
             }
-        }
+        })?;
+        crate::memory::trim_memory();
         println!(
             "  [BayesHammer] Corrected single-nucleotide errors in {} reads",
             corrected_reads_count.load(std::sync::atomic::Ordering::Relaxed)
@@ -809,4 +872,89 @@ fn determine_solid_kmer_cutoff(
         println!("  [Auto-Cutoff] Robust noise valley detected at {cutoff}x (Top: {top_cov}x)");
     }
     cutoff
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::packed_reads::PackedReads;
+
+    #[test]
+    fn test_sharded_kmer_counter_deduplicates_and_enforces_cap() {
+        let counter = ShardedKmerCounter::new(8, 16, Some(2));
+        let mut bufs = counter.new_buffers();
+        let km1 = Kmer256(8, 0);
+        let km2 = Kmer256(16, 0);
+        let km3 = Kmer256(24, 0);
+
+        // All three map to shard 0 (low bits == 0)
+        for _ in 0..5 {
+            counter.push(&mut bufs, km1).unwrap();
+        }
+        counter.push(&mut bufs, km2).unwrap();
+        counter.push(&mut bufs, km3).unwrap();
+        counter.flush_all(&mut bufs).unwrap();
+
+        // Increment existing key after hitting cap (2) must succeed, new key km3 dropped.
+        counter.push(&mut bufs, km1).unwrap();
+        counter.flush_all(&mut bufs).unwrap();
+
+        let mut entries = HashMap::new();
+        counter
+            .for_each_entry(|k, v| {
+                entries.insert(k, v);
+            })
+            .unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries.get(&km1), Some(&6));
+        assert_eq!(entries.get(&km2), Some(&1));
+        assert!(!entries.contains_key(&km3));
+    }
+
+    #[test]
+    fn test_stage35_error_correct_sharded_rescue() {
+        let mut ref_seq = Vec::with_capacity(60);
+        let bases = *b"ACGT";
+        let mut s = 0x9E37_79B9_7F4A_7C15_u64;
+        for _ in 0..60 {
+            s = s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ref_seq.push(bases[((s >> 33) & 3) as usize]);
+        }
+
+        let rotate = |b: u8, step: u8| match (b, step) {
+            (b'A', 1) | (b'T', 2) => b'C',
+            (b'A', _) | (b'C', 1) => b'G',
+            (b'C', _) | (b'G', 1) => b'T',
+            _ => b'A',
+        };
+        let mut noisy1 = ref_seq.clone();
+        noisy1[24] = rotate(noisy1[24], 1);
+        let mut noisy2 = ref_seq.clone();
+        noisy2[24] = rotate(noisy2[24], 2);
+
+        let mut reads = Vec::new();
+        // Left flank stops before pos 25, right flank starts at pos 12: k-mer [11..26]
+        // only occurs as an uncorrected singleton unless Stage 3.5 fixes both noisy reads -> cov >= 2.
+        for _ in 0..5 {
+            reads.push(ref_seq[..25].to_vec());
+            reads.push(ref_seq[12..].to_vec());
+        }
+        reads.push(noisy1);
+        reads.push(noisy2);
+
+        let packed = PackedReads::from_interleaved_slices(&reads);
+        let cfg = AssemblerConfig {
+            k: 15,
+            min_coverage: 2.0,
+            min_contig_len: 30,
+            bloom_bits: 1024 * 1024,
+            error_correct: true,
+            polish: PolishMode::Disabled,
+            memory_limits: Some(crate::memory::MemoryLimits::determine(Some(1.0))),
+            ..Default::default()
+        };
+        let res = run_assembly_with_packed_reads(&packed, &cfg).unwrap();
+        assert_eq!(res.contigs.len(), 1);
+        assert_eq!(res.contigs[0].sequence.len(), ref_seq.len());
+    }
 }
